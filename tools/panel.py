@@ -67,6 +67,7 @@ class Frames(threading.Thread):
         self.sock, self.cond = sock, threading.Condition()
         self.last, self.count, self.at, self.keep, self.on = None, 0, 0.0, None, None
         self.closed = False
+        self.close_reason = None
 
     def run(self):
         try:
@@ -80,8 +81,10 @@ class Frames(threading.Thread):
                         if self.keep is not None:
                             self.keep.append(f)
                     self.cond.notify_all()
-        except (EOFError, OSError):
-            pass
+        except EOFError:
+            self.close_reason = "panel link closed"
+        except OSError as exc:
+            self.close_reason = f"{type(exc).__name__}: {exc}"
         finally:
             with self.cond:
                 self.closed = True
@@ -94,7 +97,7 @@ class Frames(threading.Thread):
             while self.last is None and not self.closed:
                 self.cond.wait()
             if self.last is None:
-                raise EOFError("panel link closed")
+                raise EOFError(self.close_reason or "panel link closed")
             end = time.time() + 2 * quiet
             while time.time() - self.at < quiet and time.time() < end:
                 self.cond.wait(min(quiet - (time.time() - self.at), end - time.time()) + 0.01)
@@ -248,7 +251,7 @@ def main(argv):
                     frames.cond.wait()
                 on = frames.on
             if on is None:
-                sys.exit("panel link closed")
+                sys.exit(frames.close_reason or "panel link closed")
             if not on:
                 for down in (1, 0):
                     s.sendall(struct.pack("<5I", KEY, 0x0C, 0x30, down, 0))
