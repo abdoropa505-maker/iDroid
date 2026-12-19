@@ -164,6 +164,18 @@ class Staging(Installer):
         self.assertIn("output path is not a directory", result.stderr)
         self.assertNotIn("does not exist", result.stderr)
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a directory without permissions")
+    def test_extract_names_an_inaccessible_directory(self):
+        self.write_ipa()
+        parent = self.root / "closed"
+        (parent / "inner").mkdir(parents=True)
+        parent.chmod(0o000)
+        self.addCleanup(parent.chmod, 0o700)
+        result = self.preflight("--extract", str(parent / "inner"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Permission denied", result.stderr)
+        self.assertNotIn("does not exist", result.stderr)
+
     def link(self, name):
         info = zipfile.ZipInfo(name)
         info.create_system = 3
