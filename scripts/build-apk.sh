@@ -183,10 +183,15 @@ if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
-if [ -f build/guest-gamepad/GamepadOutput.plugin/GamepadOutput ]; then
+if [ -f build/guest-gamepad/GamepadOutput.plugin/GamepadOutput ] &&
+   [ -f build/guest-gamepad/GamepadOutput.plugin/Info.plist ]; then
   mkdir -p "$O/assets/gamepad"
   cp -R build/guest-gamepad/GamepadOutput.plugin "$O/assets/gamepad/"
   (cd "$O" && zip -q -r base.apk assets/gamepad)
+
+else
+  # The release workflow treats this prefix as an error; local partial builds may continue.
+  echo "build-apk.sh: no complete gamepad plug-in; run scripts/build-gamepad.sh for controller feedback"
 fi
 if [ -f build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio ]; then
   mkdir -p "$O/assets/audio-mac"
