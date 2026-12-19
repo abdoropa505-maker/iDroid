@@ -7,6 +7,11 @@
 #   scripts/build-fwprep.sh [android|host]   (both by default)
 set -e
 cd "$(dirname "$0")/.."
+usage() { echo "usage: $0 [android|host]" >&2; exit 2; }
+[ "$#" -le 1 ] || usage
+if [ "$#" -eq 1 ]; then
+  case "$1" in android|host) ;; *) usage ;; esac
+fi
 command -v go >/dev/null || { echo "build-fwprep.sh: needs Go (tools/fwprep/go.mod)" >&2; exit 1; }
 # Keep the log and the new binary on the same filesystem as the final output.
 # In particular, filtering warnings must not replace the build's exit status.
