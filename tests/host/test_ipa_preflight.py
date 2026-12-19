@@ -128,6 +128,33 @@ class Staging(Installer):
         return subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py"),
                                self.ipa, *args], capture_output=True, text=True)
 
+    def test_usage_without_arguments(self):
+        result = subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py")],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("usage: ipa-preflight.py IPA [--extract DIR]", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_extract_needs_a_directory(self):
+        self.write_ipa()
+        result = self.preflight("--extract")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("usage: ipa-preflight.py IPA [--extract DIR]", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_rejects_an_unknown_argument(self):
+        self.write_ipa()
+        result = self.preflight("junk")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("usage: ipa-preflight.py IPA [--extract DIR]", result.stderr)
+
+    def test_extract_needs_an_existing_directory(self):
+        self.write_ipa()
+        result = self.preflight("--extract", str(self.root / "missing"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("output directory does not exist", result.stderr)
+        self.assertNotIn("cannot read IPA", result.stderr)
+
     def link(self, name):
         info = zipfile.ZipInfo(name)
         info.create_system = 3
