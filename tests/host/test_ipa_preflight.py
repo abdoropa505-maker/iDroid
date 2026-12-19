@@ -155,6 +155,15 @@ class Staging(Installer):
         self.assertIn("output directory does not exist", result.stderr)
         self.assertNotIn("cannot read IPA", result.stderr)
 
+    def test_extract_refuses_a_file_as_the_output_path(self):
+        self.write_ipa()
+        target = self.root / "not-a-directory"
+        target.write_text("")
+        result = self.preflight("--extract", str(target))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("output path is not a directory", result.stderr)
+        self.assertNotIn("does not exist", result.stderr)
+
     def link(self, name):
         info = zipfile.ZipInfo(name)
         info.create_system = 3
