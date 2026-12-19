@@ -30,6 +30,10 @@ build() {
       echo "build-fwprep.sh: the $target build did not produce a binary" >&2
       exit 1
     fi
+    if [ -d "$out/fwprep" ]; then
+      echo "build-fwprep.sh: output path is a directory: $out/fwprep" >&2
+      exit 1
+    fi
     mv -f "$work/fwprep" "$out/fwprep"
     rm -rf "$work"
     work=
