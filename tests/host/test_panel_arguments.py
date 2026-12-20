@@ -26,6 +26,29 @@ class PanelArgumentsTest(unittest.TestCase):
                 panel.numbers(argv, 0, 2)
             self.assertEqual(caught.exception.code, panel.__doc__)
 
+    def test_listen_rejects_invalid_duration(self):
+        for duration in ("oops", "0", "-1", "nan", "inf"):
+            with self.subTest(duration=duration), patch.object(panel, "listen") as listen:
+                with self.assertRaises(SystemExit) as caught:
+                    panel.main(["listen", "out.wav", duration])
+                self.assertEqual(caught.exception.code, panel.__doc__)
+                listen.assert_not_called()
+
+    def test_listen_keeps_default_and_explicit_duration(self):
+        with patch.object(panel, "listen") as listen:
+            panel.main(["listen", "out.wav"])
+            listen.assert_called_once_with("out.wav", 5)
+            listen.reset_mock()
+            panel.main(["listen", "out.wav", "1.25"])
+            listen.assert_called_once_with("out.wav", 1.25)
+
+    def test_save_rejects_zero_stride(self):
+        with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
+            frames.return_value.cond = threading.Condition()
+            with self.assertRaises(SystemExit) as caught:
+                panel.main(["rec", "save", "frames", "0"])
+        self.assertEqual(caught.exception.code, panel.__doc__)
+
     def test_missing_argument_prints_the_usage(self):
         # A link that is there and then gone: `shot` without a file name has to
         # stop with the usage text before it asks the link for a frame.

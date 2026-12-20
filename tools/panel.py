@@ -22,6 +22,7 @@ Several commands can follow each other: `swipe ... shot after.png` (a shot after
 action waits a moment for the screen to settle). `listen` stands alone: the speaker has
 its own socket (`adb forward tcp:27043 tcp:27043`), served once the audio server is up.
 """
+import math
 import os
 import socket
 import struct
@@ -206,7 +207,6 @@ def listen(path, seconds):
         # IDAU32 is IEEE float. Keep listen's WAV output signed PCM16 for test-audio.sh.
         # A non-finite sample (NaN, infinity) is written as silence.
         import array
-        import math
         pcm = array.array("h", (min(32767, max(-32768, round(x * 32768))) if math.isfinite(x) else 0
                                 for x, in struct.iter_unpack("<f", out)))
         if sys.byteorder != "little":
@@ -222,8 +222,13 @@ def listen(path, seconds):
 
 
 def main(argv):
-    if argv[:1] == ["listen"] and len(argv) >= 2:
-        listen(argv[1], float(argv[2]) if len(argv) > 2 else 5)
+    if argv[:1] == ["listen"]:
+        if len(argv) not in (2, 3):
+            sys.exit(__doc__)
+        seconds = numbers(argv, 1, 1)[0] if len(argv) == 3 else 5
+        if not math.isfinite(seconds) or seconds <= 0:
+            sys.exit(__doc__)
+        listen(argv[1], seconds)
         return
     s = socket.create_connection(("127.0.0.1", panel_port()))
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -321,6 +326,8 @@ def main(argv):
             every = 1
             if i < len(argv) and argv[i].isdigit():
                 every = int(argv[i])
+                if every == 0:
+                    sys.exit(__doc__)
                 i += 1
             with frames.cond:
                 kept, frames.keep = frames.keep or [], None
