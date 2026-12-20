@@ -128,6 +128,13 @@ jobs:
               .github/scripts/*)
                 scripts=true ;;
             esac
+            # Host Python fixtures also exercise sources that need another job above.
+            case "$f" in
+              app/src/dev/idroid/panel/Gpu.java|app/src/dev/idroid/panel/NetworkLink.java|app/src/dev/idroid/panel/PanelView.java|\
+              fw/isa_census.py|gpu/host/*|guest/dns/idroid-dns.c|kernel/*|\
+              tests/host/queuewaiterstest.cpp|tests/host/surfacewritestest.cpp)
+                host_py=true ;;
+            esac
             case "$f" in
               scripts/*.sh|gpu/*.sh) bash32=true ;;
             esac
