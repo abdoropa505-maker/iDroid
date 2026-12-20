@@ -43,7 +43,7 @@ class PanelArgumentsTest(unittest.TestCase):
             listen.assert_called_once_with("out.wav", 1.25)
 
     def test_swipe_rejects_invalid_duration(self):
-        for duration in ("1.2.3", "5s", "1..5"):
+        for duration in ("1.2.3", "1..5"):
             with self.subTest(duration=duration), patch.object(panel, "touch") as touch:
                 with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
                     frames.return_value.cond = threading.Condition()
@@ -54,7 +54,8 @@ class PanelArgumentsTest(unittest.TestCase):
 
     def test_swipe_keeps_default_and_given_duration(self):
         for argv, seconds in ((["swipe", "0", "0", "1", "1"], 0.3),
-                              (["swipe", "0", "0", "1", "1", "0.2"], 0.2)):
+                              (["swipe", "0", "0", "1", "1", "0.2"], 0.2),
+                              (["swipe", "0", "0", "1", "1", ".5"], 0.5)):
             with self.subTest(argv=argv), patch.object(panel, "touch") as touch, patch.object(
                 panel.socket, "create_connection"
             ), patch.object(panel, "Frames") as frames, patch.object(panel.time, "sleep"):

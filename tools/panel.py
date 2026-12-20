@@ -258,7 +258,7 @@ def main(argv):
             x1, y1, x2, y2 = numbers(argv, i, 4)
             i += 5
             dur = 0.3
-            if i < len(argv) and argv[i][:1].isdigit():
+            if i < len(argv) and argv[i].replace(".", "").isdigit() and argv[i] != ".":
                 dur = numbers(argv, i - 1, 1)[0]
                 if not math.isfinite(dur) or dur <= 0:
                     sys.exit(__doc__)
