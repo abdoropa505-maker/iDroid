@@ -63,6 +63,11 @@ class TestPlan(unittest.TestCase):
                 for gate in expected:
                     self.assertEqual(actual[gate], 'true')
 
+    def test_a_docker_script_selects_the_bash_32_check(self):
+        actual = self.gates("docker/entrypoint.sh")
+        self.assertEqual(actual["bash32"], "true")
+        self.assertEqual(actual["host_py"], "false")
+
     def test_unrelated_docs_do_not_select_host_python(self):
         self.assertEqual(self.gates('docs/development.md')['host_py'], 'false')
 
