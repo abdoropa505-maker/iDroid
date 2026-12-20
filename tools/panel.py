@@ -149,6 +149,13 @@ def argument(argv, i):
     return argv[i + 1]
 
 
+def directory(path):
+    """The directory the command writes into, or a message saying it is not one."""
+    if not os.path.isdir(path):
+        sys.exit(f"{path}: not a directory")
+    return path
+
+
 def numbers(argv, i, count):
     """The `count` numbers the command at `i` needs, or the usage text."""
     if i + count >= len(argv):
@@ -297,7 +304,7 @@ def main(argv):
             acted = True
             i += 2
         elif cmd == "watch":
-            out = argument(argv, i)
+            out = directory(argument(argv, i))
             i += 2
             dur = 10.0
             if i < len(argv) and argv[i].replace(".", "").isdigit():
@@ -316,7 +323,7 @@ def main(argv):
                 frames.keep = []
             i += 1
         elif cmd == "save":  # save DIR [every]: every Nth frame kept since `rec`
-            out = argument(argv, i)
+            out = directory(argument(argv, i))
             i += 2
             every = 1
             if i < len(argv) and argv[i].isdigit():
