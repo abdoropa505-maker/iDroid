@@ -258,8 +258,10 @@ def main(argv):
             x1, y1, x2, y2 = numbers(argv, i, 4)
             i += 5
             dur = 0.3
-            if i < len(argv) and argv[i].replace(".", "").isdigit():
-                dur = float(argv[i])
+            if i < len(argv) and argv[i][:1].isdigit():
+                dur = numbers(argv, i - 1, 1)[0]
+                if not math.isfinite(dur) or dur <= 0:
+                    sys.exit(__doc__)
                 i += 1
             steps = max(2, int(dur / 0.016))
             touch(s, 0, x1, y1)

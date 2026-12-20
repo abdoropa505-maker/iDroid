@@ -42,6 +42,27 @@ class PanelArgumentsTest(unittest.TestCase):
             panel.main(["listen", "out.wav", "1.25"])
             listen.assert_called_once_with("out.wav", 1.25)
 
+    def test_swipe_rejects_invalid_duration(self):
+        for duration in ("1.2.3", "5s", "1..5"):
+            with self.subTest(duration=duration), patch.object(panel, "touch") as touch:
+                with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
+                    frames.return_value.cond = threading.Condition()
+                    with self.assertRaises(SystemExit) as caught:
+                        panel.main(["swipe", "0", "0", "1", "1", duration])
+                self.assertEqual(caught.exception.code, panel.__doc__)
+                touch.assert_not_called()
+
+    def test_swipe_keeps_default_and_given_duration(self):
+        for argv, seconds in ((["swipe", "0", "0", "1", "1"], 0.3),
+                              (["swipe", "0", "0", "1", "1", "0.2"], 0.2)):
+            with self.subTest(argv=argv), patch.object(panel, "touch") as touch, patch.object(
+                panel.socket, "create_connection"
+            ), patch.object(panel, "Frames") as frames, patch.object(panel.time, "sleep"):
+                frames.return_value.cond = threading.Condition()
+                panel.main(list(argv))
+                self.assertEqual(touch.call_count, max(2, int(seconds / 0.016)) + 2)
+                self.assertEqual([c.args[1] for c in (touch.call_args_list[0], touch.call_args_list[-1])], [0, 2])
+
     def test_save_rejects_zero_stride(self):
         with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
             frames.return_value.cond = threading.Condition()
