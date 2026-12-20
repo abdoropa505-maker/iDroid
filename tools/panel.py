@@ -283,6 +283,9 @@ def main(argv):
                     time.sleep(0.08)
                 with frames.cond:
                     frames.cond.wait_for(lambda: frames.on, 5)
+                    on = frames.on
+                if not on:
+                    sys.exit("the panel is still off: the side button did not wake it")
             acted = True
             i += 1
         elif cmd == "key":

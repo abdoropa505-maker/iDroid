@@ -50,5 +50,24 @@ class OutputDirectoryTest(unittest.TestCase):
             self.assertIsNone(exit_)
 
 
+    def test_wake_says_when_the_panel_stays_off(self):
+        with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames, \
+             patch.object(panel.time, "sleep"):
+            frames.return_value.cond = threading.Condition()
+            frames.return_value.on = False
+            frames.return_value.closed = False
+            with self.assertRaises(SystemExit) as caught:
+                panel.main(["wake"])
+        self.assertIn("still off", str(caught.exception.code))
+
+    def test_wake_stays_quiet_when_the_panel_comes_on(self):
+        with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames, \
+             patch.object(panel.time, "sleep"):
+            frames.return_value.cond = threading.Condition()
+            frames.return_value.on = True
+            frames.return_value.closed = False
+            panel.main(["wake"])
+
+
 if __name__ == "__main__":
     unittest.main()
