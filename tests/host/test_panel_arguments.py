@@ -71,6 +71,44 @@ class PanelArgumentsTest(unittest.TestCase):
                 panel.main(["rec", "save", "frames", "0"])
         self.assertEqual(caught.exception.code, panel.__doc__)
 
+    def test_tap_rejects_a_position_off_the_panel(self):
+        for x, y in (("2", "0.5"), ("-0.1", "0.5"), ("nan", "0.5"), ("0.5", "inf")):
+            with self.subTest(x=x, y=y), patch.object(panel, "touch") as touch:
+                with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
+                    frames.return_value.cond = threading.Condition()
+                    with self.assertRaises(SystemExit) as caught:
+                        panel.main(["tap", x, y])
+                self.assertEqual(caught.exception.code, panel.__doc__)
+                touch.assert_not_called()
+
+    def test_sleep_rejects_a_negative_or_nan_duration(self):
+        for value in ("-1", "nan"):
+            with self.subTest(value=value), patch.object(panel.time, "sleep") as sleep:
+                with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
+                    frames.return_value.cond = threading.Condition()
+                    with self.assertRaises(SystemExit) as caught:
+                        panel.main(["sleep", value])
+                self.assertEqual(caught.exception.code, panel.__doc__)
+                sleep.assert_not_called()
+
+    def test_swipe_rejects_a_negative_duration_before_the_gesture(self):
+        with patch.object(panel, "touch") as touch:
+            with patch.object(panel.socket, "create_connection"), patch.object(panel, "Frames") as frames:
+                frames.return_value.cond = threading.Condition()
+                with self.assertRaises(SystemExit) as caught:
+                    panel.main(["swipe", "0", "0", "1", "1", "-1"])
+            self.assertEqual(caught.exception.code, panel.__doc__)
+            touch.assert_not_called()
+
+    def test_panel_port_must_be_a_port_number(self):
+        for value in ("abc", "99999", "0", "-1"):
+            with self.subTest(value=value), patch.dict(os.environ, {"IDROID_PANEL_PORT": value}):
+                with self.assertRaises(SystemExit) as caught:
+                    panel.panel_port()
+                self.assertIn("IDROID_PANEL_PORT", str(caught.exception.code))
+        with patch.dict(os.environ, {"IDROID_PANEL_PORT": "27043"}):
+            self.assertEqual(panel.panel_port(), 27043)
+
     def test_missing_argument_prints_the_usage(self):
         # A link that is there and then gone: `shot` without a file name has to
         # stop with the usage text before it asks the link for a frame.
