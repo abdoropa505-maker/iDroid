@@ -610,6 +610,25 @@ void update_epoll(int fd) {
   set_epoll_events(fd, events);
 }
 
+// A stream socket's read and write filters stay quiet until the connect, connectx or listen
+// that releases its waiting entry, so Linux's hangup on a socket with no peer never reaches
+// the guest (epoll_arm). A socket that already has a peer never gets that call -- a socketpair
+// end, a socket connected before this process watched it, one inherited across spawn -- and a
+// listening socket is already serving: those arm from their own state, or the guest would wait
+// for an event that never comes. Their entry stays until the descriptor closes, which only
+// costs the scan: every registration looks at the socket again.
+bool still_waiting_for_connect(int fd) {
+  if (!waiting_socket(fd)) return false;
+  if (connect_started(fd)) return true;
+  int listening = 0;
+  socklen_t listening_len = sizeof listening;
+  if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &listening_len) == 0 && listening)
+    return false;
+  sockaddr_storage peer{};
+  socklen_t peer_len = sizeof peer;
+  return getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peer_len) != 0;
+}
+
 // EPOLL_CTL_MOD polls again, so sharing the one-shot registration with
 // EV_CLEAR would replay writable events every time the read side is armed.
 bool persistent_edge(uint16_t flags) {
@@ -635,7 +654,7 @@ int register_edge(int i, int fd) {
   mark_tracked_fd(static_cast<int>(k.kev.ident));
   // Reserve the private duplicate at EV_ADD, so any allocation error reaches
   // the caller. Defer EPOLL_CTL_ADD itself until connect or listen.
-  if (waiting_socket(static_cast<int>(k.kev.ident))) {
+  if (still_waiting_for_connect(static_cast<int>(k.kev.ident))) {
     k.edge_fd = fd;
     k.watch_key = 0;
     return 0;
@@ -1092,7 +1111,8 @@ void epoll_arm(int i) {
   // filt_sowrite_common): Network.framework adds its filters before it connects, and an EV_EOF
   // then fails the connection at once (ENETDOWN, "The Internet connection appears to be
   // offline"). Armed once the socket connects or listens (socket_ready).
-  if ((k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE) && waiting_socket(static_cast<int>(k.kev.ident)))
+  if ((k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE) &&
+      still_waiting_for_connect(static_cast<int>(k.kev.ident)))
     return;
   k.in_epoll = true;
   update_epoll(static_cast<int>(k.kev.ident));
