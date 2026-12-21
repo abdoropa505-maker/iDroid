@@ -28,14 +28,44 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(panel.parse(["tap", "0.1", "0.1", "shot", "a.png"]),
                          [("tap", 0.1, 0.1), ("shot", "a.png")])
 
+    def test_a_position_off_the_panel_is_refused(self):
+        for argv in (["tap", "2", "0.5"], ["tap", "-0.1", "0.5"],
+                     ["swipe", "0", "0", "1.2", "1"], ["tap", "nan", "0.5"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught:
+                    panel.parse(list(argv))
+                self.assertEqual(caught.exception.code, panel.__doc__)
+
+    def test_a_duration_that_cannot_run_is_refused(self):
+        for argv in (["swipe", "0", "0", "1", "1", "0"],
+                     ["swipe", "0", "0", "1", "1", "-1"],
+                     ["sleep", "-1"], ["sleep", "nan"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught:
+                    panel.parse(list(argv))
+                self.assertEqual(caught.exception.code, panel.__doc__)
+
+    def test_a_directory_the_command_writes_into_must_be_one(self):
+        for argv in (["watch", "/nonexistent-idroid-dir"],
+                     ["save", "/nonexistent-idroid-dir"],
+                     ["rec", "save", "/nonexistent-idroid-dir", "5"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught:
+                    panel.parse(list(argv))
+                self.assertIn("not a directory", str(caught.exception.code))
+
     def test_a_command_line_that_cannot_run_never_opens_the_link(self):
-        for argv in (["tap"], ["tap", "0.5"], ["tap", "x", "0.5"], ["swipe", "0", "0", "1"],
-                     ["swipe", "0", "0", "1", "1", "abc"], ["key", "nope"], ["key"], ["crown"],
-                     ["watch"], ["save"], ["sleep"], ["sleep", "x"], ["nonsense"]):
+        for argv in (["tap"], ["tap", "0.5"], ["tap", "x", "0.5"], ["tap", "2", "0.5"],
+                     ["swipe", "0", "0", "1"], ["swipe", "0", "0", "1", "1", "abc"],
+                     ["swipe", "0", "0", "1", "1", "0"], ["key", "nope"], ["key"],
+                     ["crown"], ["watch"], ["watch", "/nonexistent-idroid-dir"],
+                     ["save"], ["save", "/tmp", "0"], ["sleep"], ["sleep", "x"],
+                     ["sleep", "-1"], ["nonsense"]):
             with self.subTest(argv=argv), patch.object(panel.socket, "create_connection") as connect:
                 with self.assertRaises(SystemExit) as caught:
                     panel.main(list(argv))
-                self.assertEqual(caught.exception.code, panel.__doc__)
+                code = caught.exception.code
+                self.assertTrue(code == panel.__doc__ or str(code).endswith(": not a directory"), code)
                 connect.assert_not_called()
 
     def test_a_good_command_line_still_reaches_the_panel(self):

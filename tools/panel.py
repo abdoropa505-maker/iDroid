@@ -140,7 +140,15 @@ def touch(s, phase, x, y, finger=0):
 
 
 def panel_port():
-    return int(os.environ.get("IDROID_PANEL_PORT", "27042"))
+    """The panel port, or a message saying which setting cannot be one."""
+    value = os.environ.get("IDROID_PANEL_PORT", "27042")
+    try:
+        port = int(value)
+    except ValueError:
+        sys.exit(f"IDROID_PANEL_PORT={value!r}: not a port number")
+    if not 1 <= port <= 65535:
+        sys.exit(f"IDROID_PANEL_PORT={value}: not a port number")
+    return port
 
 
 def argument(argv, i):
@@ -148,6 +156,13 @@ def argument(argv, i):
     if i + 1 >= len(argv):
         sys.exit(__doc__)
     return argv[i + 1]
+
+
+def directory(path):
+    """The directory the command writes into, or a message saying it is not one."""
+    if not os.path.isdir(path):
+        sys.exit(f"{path}: not a directory")
+    return path
 
 
 def numbers(argv, i, count):
@@ -158,6 +173,14 @@ def numbers(argv, i, count):
         return [float(v) for v in argv[i + 1:i + 1 + count]]
     except ValueError:
         sys.exit(__doc__)
+
+
+def positions(argv, i, count):
+    """The `count` positions across the panel the command at `i` needs, or the usage text."""
+    values = numbers(argv, i, count)
+    if not all(math.isfinite(v) and 0 <= v <= 1 for v in values):
+        sys.exit(__doc__)
+    return values
 
 
 def listen(path, seconds):
@@ -207,7 +230,6 @@ def listen(path, seconds):
         # IDAU32 is IEEE float. Keep listen's WAV output signed PCM16 for test-audio.sh.
         # A non-finite sample (NaN, infinity) is written as silence.
         import array
-        import math
         pcm = array.array("h", (min(32767, max(-32768, round(x * 32768))) if math.isfinite(x) else 0
                                 for x, in struct.iter_unpack("<f", out)))
         if sys.byteorder != "little":
@@ -220,16 +242,6 @@ def listen(path, seconds):
         w.writeframes(bytes(out))
     heard_as = "Float32 input, PCM16 WAV" if bits == 32 else "PCM16"
     print(f"{path}: {rate} Hz, {channels} channels, {heard_as}; {heard // frame / rate:.2f} s of sound in {seconds:g} s")
-
-
-def seconds_at(argv, i, default):
-    """The seconds the command at `i` may name, or the usage text; `i` moves past them."""
-    if i >= len(argv) or not argv[i].replace(".", "").isdigit():
-        return default, i
-    try:
-        return float(argv[i]), i + 1
-    except ValueError:
-        sys.exit(__doc__)
 
 
 def parse(argv):
@@ -246,13 +258,21 @@ def parse(argv):
             actions.append(("shot", argument(argv, i)))
             i += 2
         elif cmd == "tap":
-            x, y = numbers(argv, i, 2)
+            x, y = positions(argv, i, 2)
             actions.append(("tap", x, y))
             i += 3
         elif cmd == "swipe":
-            x1, y1, x2, y2 = numbers(argv, i, 4)
-            seconds, i = seconds_at(argv, i + 5, 0.3)
-            actions.append(("swipe", x1, y1, x2, y2, seconds))
+            x1, y1, x2, y2 = positions(argv, i, 4)
+            i += 5
+            dur = 0.3
+            # A duration if this looks like a number, so a bad one is refused before the
+            # gesture is sent; otherwise it is the next command.
+            if i < len(argv) and argv[i] and all(c in "+-0123456789." for c in argv[i]):
+                dur = numbers(argv, i - 1, 1)[0]
+                if not math.isfinite(dur) or dur <= 0:
+                    sys.exit(__doc__)
+                i += 1
+            actions.append(("swipe", x1, y1, x2, y2, dur))
         elif cmd == "wake":
             actions.append(("wake",))
             i += 1
@@ -268,8 +288,12 @@ def parse(argv):
             i += 2
         elif cmd == "watch":
             out = argument(argv, i)
-            seconds, i = seconds_at(argv, i + 2, 10.0)
-            actions.append(("watch", out, seconds))
+            i += 2
+            dur = 10.0
+            if i < len(argv) and argv[i].replace(".", "").isdigit():
+                dur = float(argv[i])
+                i += 1
+            actions.append(("watch", directory(out), dur))
         elif cmd == "rec":
             actions.append(("rec",))
             i += 1
@@ -279,11 +303,16 @@ def parse(argv):
             every = 1
             if i < len(argv) and argv[i].isdigit():
                 every = int(argv[i])
+                if every == 0:
+                    sys.exit(__doc__)
                 i += 1
-            actions.append(("save", out, every))
+            actions.append(("save", directory(out), every))
         elif cmd == "sleep":
-            seconds, i = numbers(argv, i, 1)[0], i + 2
+            seconds = numbers(argv, i, 1)[0]
+            if not math.isfinite(seconds) or seconds < 0:
+                sys.exit(__doc__)
             actions.append(("sleep", seconds))
+            i += 2
         else:
             sys.exit(__doc__)
     return actions
@@ -342,6 +371,9 @@ def main(argv):
                     time.sleep(0.08)
                 with frames.cond:
                     frames.cond.wait_for(lambda: frames.on, 5)
+                    on = frames.on
+                if not on:
+                    sys.exit("the panel is still off: the side button did not wake it")
             acted = True
         elif cmd == "key":
             name = action[1]
@@ -378,7 +410,10 @@ def main(argv):
                 write_png(f"{out}/frame-{seq:05d}.png", w, h, px)
             print(f"{out}: {len(kept)} frames, {len(kept[::every])} saved")
         elif cmd == "sleep":
-            time.sleep(action[1])
+            seconds = action[1]
+            time.sleep(seconds)
+        else:
+            sys.exit(__doc__)
     time.sleep(0.05)
 
 
