@@ -298,7 +298,10 @@ def parse(argv):
             i += 2
             dur = 10.0
             if i < len(argv) and argv[i].replace(".", "").isdigit():
-                dur = float(argv[i])
+                try:
+                    dur = float(argv[i])
+                except ValueError:
+                    sys.exit(__doc__)
                 i += 1
             actions.append(("watch", directory(out), dur))
         elif cmd == "rec":

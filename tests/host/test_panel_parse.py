@@ -39,7 +39,8 @@ class ParseTest(unittest.TestCase):
     def test_a_duration_that_cannot_run_is_refused(self):
         for argv in (["swipe", "0", "0", "1", "1", "0"],
                      ["swipe", "0", "0", "1", "1", "-1"],
-                     ["sleep", "-1"], ["sleep", "nan"]):
+                     ["sleep", "-1"], ["sleep", "nan"],
+                     ["watch", "/tmp", "1.2.3"], ["watch", "/nonexistent-idroid-dir", "1.2.3"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(SystemExit) as caught:
                     panel.parse(list(argv))
@@ -60,6 +61,7 @@ class ParseTest(unittest.TestCase):
                      ["swipe", "0", "0", "1", "1", "0"], ["key", "nope"], ["key"],
                      ["crown"], ["watch"], ["watch", "/nonexistent-idroid-dir"],
                      ["save"], ["save", "/tmp", "0"], ["sleep"], ["sleep", "x"],
+                     ["watch", "/tmp", "1.2.3"],
                      ["sleep", "-1"], ["nonsense"]):
             with self.subTest(argv=argv), patch.object(panel.socket, "create_connection") as connect:
                 with self.assertRaises(SystemExit) as caught:
