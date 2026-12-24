@@ -25,6 +25,7 @@ PREBUILT_TESTS="
   iokittest
   keventdeletetest
   keventservicetest
+  keventwaitingtest
   locktest
   pathtest
   proclifecycle
@@ -94,6 +95,7 @@ HOST_TESTS="
   signalkevtest
   keventdeletetest
   keventservicetest
+  keventwaitingtest
   vulkanadapttest
   vulkanshimtest
   gpuperftest
@@ -320,6 +322,7 @@ if [ -x "$CXX" ]; then
   link_test sandboxtest    tests/host/sandboxtest.cpp
   link_test owncontainertest tests/host/owncontainertest.cpp "$OBJ/sandbox.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test keventactivetest tests/host/keventactivetest.cpp
+  link_test keventwaitingtest tests/host/keventwaitingtest.cpp
   link_test fseventsidtest tests/host/fseventsidtest.cpp
   link_test qosnicetest    tests/host/qosnicetest.cpp
   link_test stacklayouttest tests/host/stacklayouttest.cpp
@@ -698,6 +701,11 @@ if [ "$TARGET" = local ] && [ ! -x build/host/keventactivetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -static -pthread \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/keventactivetest.cpp -o build/host/keventactivetest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/keventwaitingtest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -static -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/keventwaitingtest.cpp -o build/host/keventwaitingtest
 fi
 # fseventsidtest needs nothing of the kernel beyond its own header.
 if [ "$TARGET" = local ] && [ ! -x build/host/fseventsidtest ]; then
