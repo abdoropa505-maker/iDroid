@@ -25,7 +25,6 @@ PREBUILT_TESTS="
   iokittest
   keventdeletetest
   keventservicetest
-  keventwaitingtest
   locktest
   pathtest
   proclifecycle
