@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <cstdint>
@@ -47,6 +48,17 @@ bool icmp_poll_err_is_readable(int) { return false; }
 bool necp_has_route_watch() { return false; }
 void necp_route_event() {}
 void necp_route_tick() {}
+// The workloop's own copies: this test never reaches them, but kevent.cpp links them in.
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  if (!n) return true;
+  iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  if (!n) return true;
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
 }  // namespace trap
 
 namespace proc {
@@ -95,6 +107,7 @@ void check(bool ok, const char* what) {
   }
 }
 
+// Darwin struct kevent64_s, for kevent64 (369) on an ordinary queue.
 struct Event64 {
   uint64_t ident;
   int16_t filter;
@@ -104,6 +117,7 @@ struct Event64 {
   uint64_t udata;
   uint64_t ext[2];
 };
+static_assert(sizeof(Event64) == 48);
 
 int kevent64_call(int kq_fd, const Event64* changes, int nchanges, Event64* out, int nevents,
                   int64_t timeout_ms) {
