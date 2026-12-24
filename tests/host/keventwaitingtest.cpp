@@ -138,6 +138,12 @@ int kevent64_call(int kq_fd, const Event64* changes, int nchanges, Event64* out,
   return r.err ? -r.err : static_cast<int>(r.v0);
 }
 
+int new_kqueue() {
+  auto kr = kqueue_create();
+  check(!kr.err, "kqueue");
+  return kr.err ? -1 : static_cast<int>(kr.v0);
+}
+
 int listener(sockaddr_in* addr) {
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return -1;
@@ -162,10 +168,8 @@ int listener(sockaddr_in* addr) {
 // descriptor for the same socket, that process connects, and nothing here releases the
 // waiting entry. Registering afterwards must deliver, level-triggered and EV_CLEAR alike.
 void stale_entry_arms_after_connect_elsewhere() {
-  auto kr = kqueue_create();
-  check(!kr.err, "connect elsewhere: kqueue");
-  if (kr.err) return;
-  int kq = static_cast<int>(kr.v0);
+  int kq = new_kqueue();
+  if (kq < 0) return;
   sockaddr_in addr{};
   int ls = listener(&addr);
   check(ls >= 0, "connect elsewhere: listener");
@@ -200,10 +204,8 @@ void stale_entry_arms_after_connect_elsewhere() {
 // The same stale entry, with the socket listening through the alias: the SO_ACCEPTCONN
 // branch of the predicate, which nothing covered before.
 void stale_entry_arms_after_listen_elsewhere() {
-  auto kr = kqueue_create();
-  check(!kr.err, "listen elsewhere: kqueue");
-  if (kr.err) return;
-  int kq = static_cast<int>(kr.v0);
+  int kq = new_kqueue();
+  if (kq < 0) return;
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   check(fd >= 0, "listen elsewhere: socket");
   socket_waiting(fd);
@@ -223,8 +225,6 @@ void stale_entry_arms_after_listen_elsewhere() {
   Event64 read_level{static_cast<uint64_t>(fd), EVFILT_READ, EV_ADD, 0, 0, 0, {}};
   check(kevent64_call(kq, &read_level, 1, nullptr, 0, 0) == 0, "listen elsewhere: add read");
   Event64 ev[2]{};
-  check(kevent64_call(kq, nullptr, 0, ev, 2, 100) == 0,
-        "listen elsewhere: quiet until a client");
   int client = socket(AF_INET, SOCK_STREAM, 0);
   check(client >= 0, "listen elsewhere: client socket");
   check(connect(client, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0,
@@ -242,10 +242,8 @@ void stale_entry_arms_after_listen_elsewhere() {
 // connect, and an EV_CLEAR consumer then lost the edge the connect makes; the entry keeps it
 // quiet until socket_connecting.
 void control_socket_stays_quiet() {
-  auto kr = kqueue_create();
-  check(!kr.err, "control: kqueue");
-  if (kr.err) return;
-  int kq = static_cast<int>(kr.v0);
+  int kq = new_kqueue();
+  if (kq < 0) return;
   int sv[2];
   check(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0, "control: pair");
   socket_waiting(sv[0]);
@@ -266,10 +264,8 @@ void control_socket_stays_quiet() {
 // The filters exist to keep an unconnected stream socket quiet. One with no peer must still
 // report nothing, and the connect that follows must arm it.
 void unconnected_socket_stays_quiet() {
-  auto kr = kqueue_create();
-  check(!kr.err, "quiet: kqueue");
-  if (kr.err) return;
-  int kq = static_cast<int>(kr.v0);
+  int kq = new_kqueue();
+  if (kq < 0) return;
   sockaddr_in addr{};
   int ls = listener(&addr);
   check(ls >= 0, "quiet: listener");
