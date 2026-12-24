@@ -23,7 +23,12 @@
 
 namespace idroid {
 uint32_t g_log_mask;
-void logf(const char*, ...) {}
+// ILOG(kMissing, "kevent: arming edge fd %d failed: ...") is the only report of an edge the
+// queue already holds; the case below counts those reports.
+int g_arm_failures;
+void logf(const char* fmt, ...) {
+  if (strstr(fmt, "arming edge")) ++g_arm_failures;
+}
 
 ThreadHost* current_thread() { return nullptr; }
 bool thread_ending() { return false; }
@@ -296,6 +301,51 @@ void unconnected_socket_stays_quiet() {
   close(ls);
 }
 
+// The other order: the edge is registered once the socket already has a peer, and the connect
+// that releases the waiting entry comes after it. arm_waiting() then arms the same knote a
+// second time, which asks epoll for a descriptor it already holds: EEXIST, and a logged arming
+// failure for a watch that is still live.
+void connect_after_arming_registers_once() {
+  int kq = new_kqueue();
+  if (kq < 0) return;
+  sockaddr_in addr{};
+  int ls = listener(&addr);
+  check(ls >= 0, "arming once: listener");
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  check(fd >= 0, "arming once: socket");
+  socket_waiting(fd);
+  int alias = dup(fd);
+  check(alias >= 0, "arming once: alias");
+  check(connect(alias, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0,
+        "arming once: connect through the alias");
+
+  Event64 write_edge{static_cast<uint64_t>(fd), EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, 0, {}};
+  check(kevent64_call(kq, &write_edge, 1, nullptr, 0, 0) == 0, "arming once: add write");
+  Event64 ev[2]{};
+  int n = kevent64_call(kq, nullptr, 0, ev, 2, 1000);
+  check(n == 1 && ev[0].filter == EVFILT_WRITE, "arming once: writable before the connect");
+
+  int before = g_arm_failures;
+  g_log_mask = static_cast<uint32_t>(Log::kMissing);
+  socket_connecting(fd);
+  g_log_mask = 0;
+  check(g_arm_failures == before, "arming once: no second registration");
+
+  int peer = accept(ls, nullptr, nullptr);
+  check(peer >= 0, "arming once: accept");
+  check(write(peer, "xyz", 3) == 3, "arming once: peer writes");
+  Event64 read_edge{static_cast<uint64_t>(fd), EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, 0, {}};
+  check(kevent64_call(kq, &read_edge, 1, nullptr, 0, 0) == 0, "arming once: add read");
+  n = kevent64_call(kq, nullptr, 0, ev, 2, 1000);
+  check(n == 1 && ev[0].filter == EVFILT_READ && ev[0].data == 3,
+        "arming once: readable after the connect");
+  close(peer);
+  close(alias);
+  fd_closed(fd);
+  close(fd);
+  close(ls);
+}
+
 }  // namespace
 
 bool waiting_socket_filters() {
@@ -303,6 +353,7 @@ bool waiting_socket_filters() {
   stale_entry_arms_after_listen_elsewhere();
   control_socket_stays_quiet();
   unconnected_socket_stays_quiet();
+  connect_after_arming_registers_once();
   return g_failures == 0;
 }
 }  // namespace kevent
