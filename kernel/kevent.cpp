@@ -764,6 +764,9 @@ int register_edge(int i, int fd) {
     k.watch_key = 0;
     return 0;
   }
+  // A connect or listen for this socket arms the same knote through arm_waiting(), and a
+  // second EPOLL_CTL_ADD on that descriptor fails with EEXIST.
+  if (k.watch_key && k.edge_fd == fd) return 0;
   return arm_edge(i, fd, EPOLL_CTL_ADD);
 }
 
