@@ -615,8 +615,8 @@ void update_epoll(int fd) {
 // the guest (epoll_arm). Deciding that from the entry alone left a socket that arrives
 // already connected -- sent over SCM_RIGHTS, or connected through a descriptor another
 // process holds -- waiting for a call that never comes here, and the guest waited with it.
-// Ask the socket instead: while the entry is there, defer only while the socket is still
-// connecting, is not listening and has no peer.
+// Ask the socket instead: while the entry is there, defer only while the socket is not
+// listening and has no peer.
 //
 // Only a connection-oriented socket has a connect or a listen to read that way. The
 // PF_SYSTEM control socket is a datagram pair whose host ends are connected from the moment
@@ -625,7 +625,6 @@ void update_epoll(int fd) {
 // makes.
 bool still_waiting_for_connect(int fd) {
   if (!waiting_socket(fd)) return false;
-  if (connect_started(fd)) return true;
   int type = 0;
   socklen_t type_len = sizeof type;
   getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_len);
