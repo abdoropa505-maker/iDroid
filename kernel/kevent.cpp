@@ -618,17 +618,16 @@ void update_epoll(int fd) {
 // Ask the socket instead: while the entry is there, defer only while the socket is not
 // listening and has no peer.
 //
-// Only a connection-oriented socket has a connect or a listen to read that way. The
-// PF_SYSTEM control socket is a datagram pair whose host ends are connected from the moment
-// they exist (bsd_net), waiting for the guest's connect; taking its peer for the guest's
-// would arm EVFILT_WRITE early, and an EV_CLEAR consumer would miss the edge the connect
-// makes.
+// Only a stream socket has a connect or a listen to read that way. The PF_SYSTEM control
+// socket is a datagram pair whose host ends are connected from the moment they exist
+// (bsd_net), waiting for the guest's connect; taking its peer for the guest's would arm
+// EVFILT_WRITE early, and an EV_CLEAR consumer would miss the edge the connect makes.
 bool still_waiting_for_connect(int fd) {
   if (!waiting_socket(fd)) return false;
   int type = 0;
   socklen_t type_len = sizeof type;
   getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_len);
-  if (type != SOCK_STREAM && type != SOCK_SEQPACKET) return true;
+  if (type != SOCK_STREAM) return true;
   int listening = 0;
   socklen_t listening_len = sizeof listening;
   getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &listening_len);
