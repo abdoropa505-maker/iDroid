@@ -48,7 +48,8 @@ bool icmp_poll_err_is_readable(int) { return false; }
 bool necp_has_route_watch() { return false; }
 void necp_route_event() {}
 void necp_route_tick() {}
-// The workloop's own copies: this test never reaches them, but kevent.cpp links them in.
+// kevent() reads the change list and writes the events through these; the guest memory it
+// copies is this process's own.
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!n) return true;
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
