@@ -1521,7 +1521,10 @@ struct FdWatch {
 FdWatch* fd_watches[std::size(fd_slots)];
 FdWatch*& fd_watch_list(int fd) { return fd_watches[static_cast<unsigned>(fd) % std::size(fd_slots)]; }
 
+__attribute__((weak)) void net_route_fd_closed(int fd);  // bsd_if.cpp
+
 void fd_replaced(int fd) {  // the caller holds fd_slot(fd)
+  if (net_route_fd_closed) net_route_fd_closed(fd);
   for (FdWatch* w = fd_watch_list(fd); w; w = w->next)
     if (w->fd == fd) w->replaced = true;
 }

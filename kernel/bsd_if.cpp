@@ -340,10 +340,21 @@ bool net_route_fd(int fd);  // bsd_net.cpp: is this fd still a guest PF_ROUTE so
 constexpr int kRouteSockets = 16;
 std::atomic<int> g_route_guest[kRouteSockets];
 std::atomic<int> g_route_own[kRouteSockets];
+// The socket's identity (device and inode), so a number the guest hands to dup2
+// later cannot stand in for it.
+std::atomic<uint64_t> g_route_stamp[kRouteSockets];
 std::atomic<uint64_t> g_route_notified{0};
 std::atomic<bool> g_route_notified_set{false};
 
+uint64_t stamp_of(const struct stat& st) {
+  return (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
+}
+
+__attribute__((weak)) void net_route_socket_registered();  // bsd_net.cpp
+
 void route_socket_opened(int fd) {
+  // The guest may be the only subscriber: nothing else would start the monitor.
+  if (net_route_socket_registered) net_route_socket_registered();
   for (size_t i = 0; i < kRouteSockets; ++i) {
     int empty = 0;
     if (!g_route_guest[i].compare_exchange_strong(empty, fd + 1)) {
@@ -355,6 +366,8 @@ void route_socket_opened(int fd) {
       g_route_guest[i] = 0;
       return;
     }
+    struct stat st {};
+    g_route_stamp[i] = fstat(own, &st) ? 0 : stamp_of(st);
     g_route_own[i] = own + 1;
     return;
   }
@@ -399,11 +412,10 @@ bool route_sockets_open() {
 
 // One RTM_IFINFO for en0 in its current state: the same message NET_RT_IFLIST
 // carries, so a guest reading either path sees one interface description.
-size_t ifinfo_message(uint8_t* out, size_t cap) {
+size_t ifinfo_message(uint8_t* out, size_t cap, const NetIfInfo& info) {
   constexpr size_t hdr_len = 112;  // Darwin arm64 if_msghdr
   constexpr size_t sdl_len = 24;   // sockaddr_dl
   if (cap < hdr_len + sdl_len) return 0;
-  const NetIfInfo info = net_if_info();
   const int32_t flags = en0_flags(info);
   const uint16_t index = 4;
   memset(out, 0, hdr_len + sdl_len);
@@ -427,11 +439,12 @@ size_t ifinfo_message(uint8_t* out, size_t cap) {
   sdl[1] = 18;                             // AF_LINK
   memcpy(sdl + 2, &index, 2);              // sdl_index
   sdl[4] = 0x06;                           // IFT_ETHER
-  sdl[5] = 0;                              // sdl_nlen
+  sdl[5] = 3;                              // sdl_nlen: the interface's name
   const uint8_t* mac = device_id::mac_wifi();
   sdl[6] = mac ? 6 : 0;                    // sdl_alen
   sdl[7] = 0;                              // sdl_slen
-  if (mac) memcpy(sdl + 8, mac, 6);
+  memcpy(sdl + 8, "en0", 3);
+  if (mac) memcpy(sdl + 8 + 3, mac, 6);
   id[3] = sdl[6];  // ifi_addrlen
   id[4] = sdl[6] ? 14 : 0;
   return hdr_len + sdl_len;
@@ -440,20 +453,35 @@ size_t ifinfo_message(uint8_t* out, size_t cap) {
 // Called when the default route or the interface state changes. Every open
 // PF_ROUTE socket gets one message; a state that did not change sends none.
 void net_route_changed(const NetworkRoute& route) {
-  const uint64_t state = (static_cast<uint64_t>(route.addr) << 32) ^ route.mask ^
-                         (static_cast<uint64_t>(route.gateway) << 16) ^
-                         (static_cast<uint64_t>(route.flags) << 8) ^
-                         static_cast<uint64_t>(en0_flags(net_if_info()));
+  if (!route_sockets_open()) return;  // nobody to tell, and no probe to run
+  // One sample of the interface, so the key and the message describe the same
+  // state, hashed over every field rather than combined, where two different
+  // routes could cancel out.
+  const NetIfInfo info = net_if_info();
+  uint64_t state = 1469598103934665603ull;
+  for (uint64_t field : {static_cast<uint64_t>(route.addr), static_cast<uint64_t>(route.mask),
+                         static_cast<uint64_t>(route.gateway), static_cast<uint64_t>(route.flags),
+                         static_cast<uint64_t>(en0_flags(info)), static_cast<uint64_t>(info.gateway)}) {
+    state = (state ^ field) * 1099511628211ull;
+  }
   if (g_route_notified_set.load() && g_route_notified.load() == state) return;
   g_route_notified = state;
   g_route_notified_set = true;
 
   uint8_t message[112 + 24];
-  const size_t len = ifinfo_message(message, sizeof message);
+  const size_t len = ifinfo_message(message, sizeof message, info);
   if (!len) return;
   for (size_t i = 0; i < kRouteSockets; ++i) {
     const int own = g_route_own[i].load() - 1;
-    if (own < 0) continue;  // our own duplicate: the number cannot be reused
+    if (own < 0) continue;
+    struct stat st {};
+    // A guest dup2 onto our number would replace the duplicate: only the socket
+    // that registered is notified.
+    if (fstat(own, &st) || stamp_of(st) != g_route_stamp[i].load()) {
+      g_route_own[i] = 0;
+      g_route_guest[i] = 0;
+      continue;
+    }
     send(own, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
   }
 }
