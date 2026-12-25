@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 #include "darwin.h"
@@ -317,6 +318,85 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
 }
 
 // NET_RT_DUMP (op == 1), NET_RT_DUMP2 (op == 7), and NET_RT_FLAGS[_PRIV] (op == 2, 10):
+}  // namespace
+
+bool net_route_fd(int fd);  // bsd_net.cpp: is this fd still a guest PF_ROUTE socket?
+
+// PF_ROUTE sockets the guest has open. A guest asks the routing table for its
+// current state, but configd, SCNetworkReachability and nw_path_monitor expect
+// the kernel to tell them when that state changes: without a message they keep
+// whatever they concluded when they subscribed, and an app that came up before
+// the default route did stays "offline" until it is relaunched (#210).
+std::mutex g_route_sockets_lock;
+std::vector<int> g_route_sockets;
+bool g_route_notified_set = false;
+NetworkRoute g_route_notified;
+
+void route_socket_opened(int fd) {
+  std::lock_guard<std::mutex> lock(g_route_sockets_lock);
+  if (std::find(g_route_sockets.begin(), g_route_sockets.end(), fd) == g_route_sockets.end())
+    g_route_sockets.push_back(fd);
+}
+
+// One RTM_IFINFO for en0 in its current state: the same message NET_RT_IFLIST
+// carries, so a guest reading either path sees one interface description.
+size_t ifinfo_message(uint8_t* out, size_t cap) {
+  constexpr size_t hdr_len = 112;  // Darwin arm64 if_msghdr
+  constexpr size_t sdl_len = 24;   // sockaddr_dl
+  if (cap < hdr_len + sdl_len) return 0;
+  const NetIfInfo info = net_if_info();
+  const int32_t flags = en0_flags(info);
+  const uint16_t index = 4;
+  memset(out, 0, hdr_len + sdl_len);
+  uint16_t msglen16 = static_cast<uint16_t>(hdr_len + sdl_len);
+  memcpy(out + 0, &msglen16, 2);
+  out[2] = 5;     // RTM_VERSION
+  out[3] = 0x0e;  // RTM_IFINFO
+  int32_t addrs = 0x10;  // RTA_IFP
+  memcpy(out + 4, &addrs, 4);
+  memcpy(out + 8, &flags, 4);
+  memcpy(out + 12, &index, 2);
+  uint8_t* id = out + 16;
+  id[0] = 0x06;  // IFT_ETHER
+  if (const uint8_t* mac = device_id::mac_wifi()) {
+    id[3] = 6;
+    id[4] = 14;
+    memcpy(out + hdr_len + 8, mac, 6);
+  }
+  uint32_t mtu = 1500;
+  memcpy(id + 8, &mtu, 4);
+  interface_stats(id, false, false);
+  return hdr_len + sdl_len;
+}
+
+// Called when the default route or the interface state changes. Every open
+// PF_ROUTE socket gets one message; a route that did not change sends none.
+void net_route_changed(const NetworkRoute& route) {
+  {
+    std::lock_guard<std::mutex> lock(g_route_sockets_lock);
+    if (g_route_notified_set && g_route_notified == route) return;
+    g_route_notified = route;
+    g_route_notified_set = true;
+    if (g_route_sockets.empty()) return;
+  }
+  uint8_t message[112 + 24];
+  const size_t len = ifinfo_message(message, sizeof message);
+  if (!len) return;
+  std::lock_guard<std::mutex> lock(g_route_sockets_lock);
+  for (auto it = g_route_sockets.begin(); it != g_route_sockets.end();) {
+    // The guest may have closed it, and the descriptor number may belong to
+    // something else now: check it is still the same route socket first.
+    if (!net_route_fd(*it)) {
+      it = g_route_sockets.erase(it);
+      continue;
+    }
+    send(*it, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    ++it;
+  }
+}
+
+namespace {
+
 // Darwin arm64 routing table dump (XNU bsd/net/route.h rt_msghdr / rt_msghdr2, 92 bytes).
 // Emits a default IPv4 route via en0 (index 4) when online so SCNetworkReachability and
 // configd see a default path.

@@ -60,6 +60,10 @@
 namespace idroid { extern char g_exe_path[1024]; }
 
 namespace idroid::trap {
+// Defined by bsd_if.cpp. Weak, so a test that links the socket layer without the
+// interface layer still links: there is nothing to notify then.
+__attribute__((weak)) void route_socket_opened(int fd);
+__attribute__((weak)) void net_route_changed(const NetworkRoute& route);
 bool net_route_fd(int fd);
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
@@ -1094,6 +1098,7 @@ Sys open_route_socket(int type) {
   set_local_dgram(fd, true);
   meta_install_fresh(fd, false);
   g_has_routes = true;
+  if (route_socket_opened) route_socket_opened(fd);
   return Sys::ok(fd);
 }
 
@@ -4731,6 +4736,9 @@ void refresh_route() {
     changed |= different || (generation && generation != state.generation);
     generation = std::max(generation, state.generation + different);
   }
+  // A guest holding a PF_ROUTE socket learns about the change the way it would on a
+  // device: one RTM_IFINFO, whether or not an NECP client happens to be open.
+  if (net_route_changed) net_route_changed(route);
   if (!changed) return;
   for (auto& desc : g_necp) {
     auto& state = *desc.state;
