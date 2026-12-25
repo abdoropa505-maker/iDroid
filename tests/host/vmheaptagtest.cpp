@@ -72,6 +72,17 @@ static constexpr uint32_t kTagMalloc = 53u << 24;   // VM_MEMORY_TCMALLOC
 static constexpr uint64_t kAlign32G = 1ull << 35;   // Bun's cage alignment
 static constexpr uint64_t kCageSize = 64ull << 20;  // the size Bun falls back to
 
+// An iOS guest keeps the restriction: the same tag and alignment have nowhere to go, and the
+// request is still refused rather than placed outside the heap window.
+static void test_ios_refuses_aligned_heap_tag() {
+  g_test_mac = false;  // the iOS path, with no range above the heap window
+  uint64_t addr = 0;
+  int kr = vm::map_anon(&addr, kCageSize, kAlign32G - 1, kAnywhere | kTagMalloc,
+                        PROT_READ | PROT_WRITE);
+  g_test_mac = true;
+  check(kr == 3, "an iOS guest still refuses a heap tag at 32 GiB alignment (KERN_NO_SPACE)");
+}
+
 // The request Bun makes: 64 MiB, 32 GiB alignment, tag 53. It must be placed, not refused.
 static void test_aligned_heap_tag_falls_back_on_mac() {
   uint64_t addr = 0;
@@ -122,6 +133,7 @@ static void test_non_heap_aligned_reservation_on_mac() {
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   vm::reserve_all();
+  test_ios_refuses_aligned_heap_tag();
   test_aligned_heap_tag_falls_back_on_mac();
   test_unaligned_heap_tag_stays_in_heap_window();
   test_oversized_heap_tag_falls_back_on_mac();
