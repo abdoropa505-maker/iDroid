@@ -176,27 +176,46 @@ final class DeviceCheck {
      * that took the device afterwards is a pass.
      */
     static String summary(List<String> log) {
-        Missing missing = missing(log);
-        // The last attempt speaks for the device: an attempt that refused and then one that did
-        // not finish is an inconclusive check, not a refusal, and device.txt must not say
-        // otherwise.
-        if (missing != null && refusedLast(log))
-            return "- GPU check: refused, missing " + join(missing.names) + "\n";
-        return took(log) ? "- GPU check: passed\n" : "";
+        if (took(log)) return "- GPU check: passed\n";
+        List<String> last = lastNames(log);
+        if (last != null) return "- GPU check: refused, missing " + join(last) + "\n";
+        return "";
     }
 
-    /** Where the probe's last attempt begins: a host states the driver it loaded first. */
+    /** Where the probe's last attempt begins: each attempt announces itself before its host runs. */
     private static int lastAttempt(List<String> log) {
+        for (int i = log.size() - 1; i >= 0; i--)
+            if (log.get(i).startsWith("gpu-probe: attempt")) return i;
+        // A log from a build that did not announce its attempts: the host names its driver.
         for (int i = log.size() - 1; i >= 0; i--)
             if (log.get(i).startsWith("gpu-host: Vulkan through")) return i;
         return 0;
     }
 
-    /** Whether the probe's last attempt ended on a refusal. */
-    private static boolean refusedLast(List<String> log) {
-        for (int i = lastAttempt(log); i < log.size(); i++)
-            if (features(log.get(i)) != null) return true;
-        return false;
+    /**
+     * The features the last attempt's refusals name, in the order it names them, or null where
+     * the last attempt refused nothing: an attempt that did not finish says nothing about the
+     * device, and an earlier attempt's refusal is not its answer.
+     */
+    private static List<String> lastNames(List<String> log) {
+        List<String> names = null;
+        List<String> current = null;
+        for (int i = lastAttempt(log); i < log.size(); i++) {
+            String line = log.get(i);
+            List<String> named = features(line);
+            if (named != null) {
+                current = named;
+                if (names == null) names = new ArrayList<>();
+                for (String name : named)
+                    if (!names.contains(name)) names.add(name);
+            } else if (current != null && continues(line)) {
+                for (String name : split(line))
+                    if (!names.contains(name)) names.add(name);
+            } else {
+                current = null;
+            }
+        }
+        return names;
     }
 
     private static String join(List<String> names) {

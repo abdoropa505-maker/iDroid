@@ -153,6 +153,20 @@ public final class DeviceCheckTest {
                 ADRENO_740,
                 "gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
                 "gpu-host: quiesced (not clean)"), "");
+        // An attempt that announces itself and then prints nothing does not inherit the
+        // refusal of the attempt before it.
+        summary(Arrays.asList("gpu-probe: attempt 1 of 2: the device's driver",
+                ADRENO_740,
+                "gpu-probe: attempt 2 of 2: Turnip",
+                "gpu-host: quiesced (not clean)"), "");
+        // The last attempt's own names, including one no earlier attempt named.
+        summary(Arrays.asList("gpu-probe: attempt 1 of 2: the device's driver",
+                "metal2vulkan-runtime refused it (Adreno: the device is below the runtime's"
+                        + " floor: it lacks VkPhysicalDeviceFeatures.shaderInt64)",
+                "gpu-probe: attempt 2 of 2: Turnip",
+                "metal2vulkan-runtime refused it (Adreno: the device is below the runtime's"
+                        + " floor: it lacks VkPhysicalDeviceVulkan12Features.nullDescriptor)"),
+                "- GPU check: refused, missing VkPhysicalDeviceVulkan12Features.nullDescriptor\n");
         // And the same refusal as the last attempt's is still a refusal.
         summary(Arrays.asList("gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
                 "gpu-host: quiesced (not clean)",

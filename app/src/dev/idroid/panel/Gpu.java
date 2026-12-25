@@ -374,10 +374,15 @@ final class Gpu {
         boolean allRefused = !order.isEmpty();
         try {
             boolean timedOut = false;
+            int attempt = 0;
             for (Attempt a : order) {
                 List<String> cmd = a.command(libs, host, policy.turnip);
                 String socket = newSocket(true);
                 Collections.addAll(cmd, "-v", socket);
+                // Announce the attempt: an attempt that prints nothing must not be read as the
+                // one before it (DeviceCheck.summary).
+                append(log, "gpu-probe: attempt " + ++attempt + " of " + order.size()
+                        + ": " + a.name() + "\n");
                 long from = log.length();
                 Process p = launch(cmd, dir, log, a.small);
                 boolean up = listens(p, log, from, socket);
@@ -721,6 +726,15 @@ final class Gpu {
     }
 
     /** The host started in `dir`, its output added to `log`, its caches (compiled pipelines) under HOME. */
+    /** Add a line to a log the hosts append to, without disturbing their output. */
+    private static void append(File log, String line) {
+        try (FileOutputStream out = new FileOutputStream(log, true)) {
+            out.write(line.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "cannot note the attempt in " + log, e);
+        }
+    }
+
     private static Process launch(List<String> cmd, File dir, File log, boolean small) throws IOException {
         File mesaCache = new File(dir, ".cache/mesa");
         mesaCache.mkdirs();
