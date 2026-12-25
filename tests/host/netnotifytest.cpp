@@ -13,8 +13,10 @@
 #include <arpa/inet.h>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -64,6 +66,20 @@ void net_route_changed(const NetworkRoute& route);
 }  // namespace idroid::trap
 
 namespace {
+// The descriptor the kernel holds for a socket of its own: the only other one in this
+// process that refers to the same socket.
+int kernel_duplicate(int socket_fd) {
+  struct stat mine {};
+  if (fstat(socket_fd, &mine)) return -1;
+  for (int fd = 0; fd < 1024; ++fd) {
+    if (fd == socket_fd) continue;
+    struct stat st {};
+    if (fstat(fd, &st)) continue;
+    if (st.st_dev == mine.st_dev && st.st_ino == mine.st_ino) return fd;
+  }
+  return -1;
+}
+
 // Read one message from the guest's route socket, waiting a little for it.
 ssize_t receive(int fd, unsigned char* out, size_t cap) {
   pollfd p{fd, POLLIN, 0};
@@ -170,6 +186,69 @@ int main() {
   if (receive(dup_fd, message, sizeof message) < 136) {
     fprintf(stderr, "the duplicate lost the subscription when the original closed\n");
     return 11;
+  }
+
+  // The kernel's own duplicate can be taken by a guest dup2. The notification must not
+  // reach the file that took the number, and the entry must go.
+  const int second = socket(AF_UNIX, SOCK_DGRAM, 0);
+  if (second < 0) return 12;
+  sockaddr_un name2{};
+  name2.sun_family = AF_UNIX;
+  sockaddr* addr2 = reinterpret_cast<sockaddr*>(&name2);
+  socklen_t len2 = sizeof name2;
+  if (bind(second, addr2, offsetof(sockaddr_un, sun_path)) || getsockname(second, addr2, &len2) ||
+      connect(second, addr2, len2)) {
+    fprintf(stderr, "cannot bind the second test socket\n");
+    return 13;
+  }
+  route_socket_opened(second);
+  const int held = kernel_duplicate(second);
+  if (held < 0) {
+    fprintf(stderr, "the kernel holds no duplicate of the route socket\n");
+    return 14;
+  }
+  const int replacement = open("/dev/null", O_RDONLY);
+  if (replacement < 0 || dup2(replacement, held) != held) {
+    fprintf(stderr, "cannot replace the kernel's duplicate\n");
+    return 15;
+  }
+  fixture.addr = htonl(0xc0a80133);
+  fixture.mask = htonl(0xffffff00);
+  fixture.gateway = htonl(0xc0a80101);
+  fixture.flags = 1;
+  net_route_changed(fixture);
+  if (receive(second, message, sizeof message) >= 0) {
+    fprintf(stderr, "the replacement file received a route notification\n");
+    return 16;
+  }
+
+  // The last subscriber takes the baseline with it: a later first subscriber takes the
+  // state it finds, not the one the first one left.
+  net_route_fd_closed(dup_fd);
+  close(dup_fd);
+  net_route_fd_closed(second);
+  close(second);
+  fixture.addr = 0;
+  fixture.mask = 0;
+  fixture.gateway = 0;
+  fixture.flags = 0;
+  net_route_changed(fixture);  // nobody subscribed: nothing is recorded
+  const int third = socket(AF_UNIX, SOCK_DGRAM, 0);
+  if (third < 0) return 17;
+  sockaddr_un name3{};
+  name3.sun_family = AF_UNIX;
+  sockaddr* addr3 = reinterpret_cast<sockaddr*>(&name3);
+  socklen_t len3 = sizeof name3;
+  if (bind(third, addr3, offsetof(sockaddr_un, sun_path)) || getsockname(third, addr3, &len3) ||
+      connect(third, addr3, len3)) {
+    fprintf(stderr, "cannot bind the third test socket\n");
+    return 18;
+  }
+  route_socket_opened(third);
+  net_route_changed(fixture);
+  if (receive(third, message, sizeof message) >= 0) {
+    fprintf(stderr, "a new first subscriber was told about a change it never saw\n");
+    return 19;
   }
 
   printf("route notifications: up and down reach the guest's PF_ROUTE socket\n");
