@@ -350,16 +350,26 @@ uint64_t stamp_of(const struct stat& st) {
   return (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
 }
 
-// The state a notification describes: the route and the interface's own flags.
-uint64_t route_state(const NetworkRoute& route, const NetIfInfo& info) {
+// The interface's flags as a notification reports them: a route the grace period still holds
+// up means the link carries traffic, whatever the interface's own address says this instant.
+int32_t route_flags(const NetworkRoute& route, const NetIfInfo& info) {
+  int32_t flags = en0_flags(info);
+  if (route.addr) flags |= 0x1 | 0x40;  // IFF_UP, IFF_RUNNING
+  return flags;
+}
+
+// The state a notification describes: the route and the interface's flags.
+uint64_t route_state(const NetworkRoute& route, const NetIfInfo& info, int32_t flags) {
   uint64_t state = 1469598103934665603ull;
   for (uint64_t field : {static_cast<uint64_t>(route.addr), static_cast<uint64_t>(route.mask),
                          static_cast<uint64_t>(route.gateway), static_cast<uint64_t>(route.flags),
-                         static_cast<uint64_t>(en0_flags(info)), static_cast<uint64_t>(info.gateway)}) {
+                         static_cast<uint64_t>(flags), static_cast<uint64_t>(info.gateway)}) {
     state = (state ^ field) * 1099511628211ull;
   }
   return state;
 }
+
+bool route_sockets_open();
 
 __attribute__((weak)) void net_route_socket_registered();  // bsd_net.cpp
 
@@ -383,7 +393,9 @@ void route_socket_opened(int fd) {
     // The first subscriber takes the state it finds as the one it already knows:
     // a notification reports a change, not the state the guest just read.
     if (!g_route_notified_set.load()) {
-      g_route_notified = route_state(network_route(), net_if_info());
+      const NetworkRoute seeded = network_route();
+      const NetIfInfo seeded_info = net_if_info();
+      g_route_notified = route_state(seeded, seeded_info, route_flags(seeded, seeded_info));
       g_route_notified_set = true;
     }
     return;
@@ -416,9 +428,14 @@ void net_route_fd_closed(int fd) {
       g_route_guest[i] = kept + 1;
       continue;
     }
+    // Only close the socket this holds: a guest dup2 onto the number would
+    // otherwise have us close its file.
+    struct stat st {};
+    if (!fstat(own, &st) && stamp_of(st) == g_route_stamp[i].load()) close(own);
     g_route_own[i] = 0;
-    close(own);
   }
+  // No subscriber keeps a baseline: the next one takes the state it finds.
+  if (!route_sockets_open()) g_route_notified_set = false;
 }
 
 bool route_sockets_open() {
@@ -429,11 +446,10 @@ bool route_sockets_open() {
 
 // One RTM_IFINFO for en0 in its current state: the same message NET_RT_IFLIST
 // carries, so a guest reading either path sees one interface description.
-size_t ifinfo_message(uint8_t* out, size_t cap, const NetIfInfo& info) {
+size_t ifinfo_message(uint8_t* out, size_t cap, const NetIfInfo& info, int32_t flags) {
   constexpr size_t hdr_len = 112;  // Darwin arm64 if_msghdr
   constexpr size_t sdl_len = 24;   // sockaddr_dl
   if (cap < hdr_len + sdl_len) return 0;
-  const int32_t flags = en0_flags(info);
   const uint16_t index = 4;
   memset(out, 0, hdr_len + sdl_len);
   uint16_t msglen16 = static_cast<uint16_t>(hdr_len + sdl_len);
@@ -475,26 +491,32 @@ void net_route_changed(const NetworkRoute& route) {
   // state, hashed over every field rather than combined, where two different
   // routes could cancel out.
   const NetIfInfo info = net_if_info();
-  const uint64_t state = route_state(route, info);
+  const int32_t flags = route_flags(route, info);
+  const uint64_t state = route_state(route, info, flags);
   if (g_route_notified_set.load() && g_route_notified.load() == state) return;
   g_route_notified = state;
   g_route_notified_set = true;
 
   uint8_t message[112 + 24];
-  const size_t len = ifinfo_message(message, sizeof message, info);
+  const size_t len = ifinfo_message(message, sizeof message, info, flags);
   if (!len) return;
   for (size_t i = 0; i < kRouteSockets; ++i) {
     const int own = g_route_own[i].load() - 1;
     if (own < 0) continue;
+    // Take a duplicate first: it pins the socket this entry registered, so a guest
+    // replacing the number afterwards cannot receive the message, and the copy is
+    // what the identity is checked on.
+    const int copy = dup(own);
+    if (copy < 0) continue;
     struct stat st {};
-    // A guest dup2 onto our number would replace the duplicate: only the socket
-    // that registered is notified.
-    if (fstat(own, &st) || stamp_of(st) != g_route_stamp[i].load()) {
+    if (fstat(copy, &st) || stamp_of(st) != g_route_stamp[i].load()) {
+      close(copy);
       g_route_own[i] = 0;
       g_route_guest[i] = 0;
       continue;
     }
-    send(own, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    close(copy);
   }
 }
 

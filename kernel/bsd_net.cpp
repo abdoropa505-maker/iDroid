@@ -4689,10 +4689,6 @@ bool have_clients() {
   return std::any_of(g_necp.begin(), g_necp.end(), [](const auto& d) { return d.state->nclients != 0; });
 }
 
-// A guest's PF_ROUTE socket is a subscriber in its own right, so opening one
-// starts the monitor that NECP clients otherwise start.
-void net_route_socket_registered() { start_route_watch(); }
-
 void stop_unused_route_watch() {
   if (have_clients() || g_route_source < 0) return;
   close(g_route_source);
@@ -5326,6 +5322,11 @@ int carplay_socket_alias(int closing, dev_t dev, ino_t ino) {
   }
   return -1;
 }
+
+// A guest's PF_ROUTE socket is a subscriber in its own right, so opening one starts the
+// monitor that NECP clients otherwise start. Defined outside the anonymous namespace: an
+// internal symbol is dropped and the guest's weak reference stays null.
+void net_route_socket_registered() { start_route_watch(); }
 
 bool net_route_fd(int fd) {
   if (!g_has_routes) return false;
