@@ -499,7 +499,17 @@ static int map_region(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t 
   bool claimed = false;
   if (flags & 1) {  // VM_FLAGS_ANYWHERE
     const bool heap = is_heap_tag(flags >> 24);
-    if (heap) {
+    // The heap window is an iOS construct (CONFIG_MAP_RANGES). A macOS guest keeps it for
+    // every request that fits, but a reservation that cannot fit it, by size or by alignment
+    // (Bun's MarkedBlockCage asks for 64 MiB at 32 GiB alignment, and a 10 GiB window holds no
+    // 32 GiB-aligned address), takes the macOS ranges below instead of failing with
+    // KERN_NO_SPACE (issue #4975).
+    bool in_heap_window = heap;
+    if (heap && identity::mac()) {
+      const uint64_t first = (kHeapRangeLo + align - 1) & ~(align - 1);
+      in_heap_window = first < kHeapRangeHi && len <= kHeapRangeHi - first;
+    }
+    if (in_heap_window) {
       uint64_t hint = (addr >= kHeapRangeLo && addr < kHeapRangeHi) ? addr : kHeapRangeLo;
       addr = allocate_in_ranges(len, align, kHeapRangeLo, kHeapRangeHi, hint,
                                 hint == kHeapRangeLo ? &g_heap_cur : nullptr, 0, 0, 0);

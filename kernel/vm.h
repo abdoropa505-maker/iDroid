@@ -25,7 +25,9 @@ inline constexpr uint64_t kNestingStart = 0xFC0000000ull;
 inline constexpr uint64_t kNestingEnd = 0x1000000000ull;
 // iOS user ranges (CONFIG_MAP_RANGES): allocations tagged with a heap VM tag
 // (malloc's small/large/tiny/..., IOSurface, CoreGraphics, ...) go to the heap range;
-// everything else to the default range. vm.malloc_ranges reports the holes.
+// everything else to the default range. vm.malloc_ranges reports the holes. The window is an
+// iOS construct: a macOS guest keeps it for the requests that fit, and places a heap-tagged
+// request that cannot fit it, by size or by alignment, in the macOS ranges (issue #4975).
 inline constexpr uint64_t kDefaultRangeEnd = 0x400000000ull;  // ~ARM64_MAX_OFFSET_DEVICE_LARGE
 inline constexpr uint64_t kHeapRangeLo = 0x500000000ull;   // 10 GiB data range, as XNU carves it
 inline constexpr uint64_t kHeapRangeHi = 0x780000000ull;
