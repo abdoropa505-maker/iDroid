@@ -35,7 +35,9 @@ final class DeviceCheck {
     }
 
     private static List<String> split(String list) {
-        int end = list.lastIndexOf(')');
+        // The list ends at the parenthesis that closes it. A refusal line can carry a later
+        // one of its own ("); refused (rt-refused-no-device)"), which is not a feature.
+        int end = list.indexOf(')');
         if (end >= 0) list = list.substring(0, end);
         List<String> names = new ArrayList<>();
         for (String name : list.split(";")) {
@@ -176,7 +178,8 @@ final class DeviceCheck {
      * that took the device afterwards is a pass.
      */
     static String summary(List<String> log) {
-        if (took(log)) return "- GPU check: passed\n";
+        // The last attempt speaks: an earlier one that listened is not the probe's answer.
+        if (took(log.subList(lastAttempt(log), log.size()))) return "- GPU check: passed\n";
         List<String> last = lastNames(log);
         if (last != null) return "- GPU check: refused, missing " + join(last) + "\n";
         return "";

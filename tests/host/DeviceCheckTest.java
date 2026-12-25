@@ -167,6 +167,17 @@ public final class DeviceCheckTest {
                 "metal2vulkan-runtime refused it (Adreno: the device is below the runtime's"
                         + " floor: it lacks VkPhysicalDeviceVulkan12Features.nullDescriptor)"),
                 "- GPU check: refused, missing VkPhysicalDeviceVulkan12Features.nullDescriptor\n");
+        // The refusal's own suffix is not a feature, and an earlier attempt that listened
+        // does not make the last one a pass.
+        summary(Arrays.asList("gpu-probe: attempt 1 of 2: the device's driver",
+                "gpu-host: listening on @dev.idroid.panel.gpu-probe.1",
+                "gpu-probe: attempt 2 of 2: Turnip",
+                "gpu-host: quiesced (not clean)"), "");
+        summary(Arrays.asList("gpu-probe: attempt 1 of 2: Turnip",
+                "reims-vgpu: Adreno (TM) 740: the device is below the runtime's floor: it lacks"
+                        + " VkPhysicalDeviceFeatures.shaderInt64);"
+                        + " refused (rt-refused-no-device), the first of its kind"),
+                "- GPU check: refused, missing VkPhysicalDeviceFeatures.shaderInt64\n");
         // And the same refusal as the last attempt's is still a refusal.
         summary(Arrays.asList("gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
                 "gpu-host: quiesced (not clean)",
