@@ -350,6 +350,17 @@ uint64_t stamp_of(const struct stat& st) {
   return (static_cast<uint64_t>(st.st_dev) << 32) ^ static_cast<uint64_t>(st.st_ino);
 }
 
+// The state a notification describes: the route and the interface's own flags.
+uint64_t route_state(const NetworkRoute& route, const NetIfInfo& info) {
+  uint64_t state = 1469598103934665603ull;
+  for (uint64_t field : {static_cast<uint64_t>(route.addr), static_cast<uint64_t>(route.mask),
+                         static_cast<uint64_t>(route.gateway), static_cast<uint64_t>(route.flags),
+                         static_cast<uint64_t>(en0_flags(info)), static_cast<uint64_t>(info.gateway)}) {
+    state = (state ^ field) * 1099511628211ull;
+  }
+  return state;
+}
+
 __attribute__((weak)) void net_route_socket_registered();  // bsd_net.cpp
 
 void route_socket_opened(int fd) {
@@ -369,6 +380,12 @@ void route_socket_opened(int fd) {
     struct stat st {};
     g_route_stamp[i] = fstat(own, &st) ? 0 : stamp_of(st);
     g_route_own[i] = own + 1;
+    // The first subscriber takes the state it finds as the one it already knows:
+    // a notification reports a change, not the state the guest just read.
+    if (!g_route_notified_set.load()) {
+      g_route_notified = route_state(network_route(), net_if_info());
+      g_route_notified_set = true;
+    }
     return;
   }
 }
@@ -458,12 +475,7 @@ void net_route_changed(const NetworkRoute& route) {
   // state, hashed over every field rather than combined, where two different
   // routes could cancel out.
   const NetIfInfo info = net_if_info();
-  uint64_t state = 1469598103934665603ull;
-  for (uint64_t field : {static_cast<uint64_t>(route.addr), static_cast<uint64_t>(route.mask),
-                         static_cast<uint64_t>(route.gateway), static_cast<uint64_t>(route.flags),
-                         static_cast<uint64_t>(en0_flags(info)), static_cast<uint64_t>(info.gateway)}) {
-    state = (state ^ field) * 1099511628211ull;
-  }
+  const uint64_t state = route_state(route, info);
   if (g_route_notified_set.load() && g_route_notified.load() == state) return;
   g_route_notified = state;
   g_route_notified_set = true;

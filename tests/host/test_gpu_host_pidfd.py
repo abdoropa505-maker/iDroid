@@ -66,7 +66,7 @@ class GpuHostPidfdTest(unittest.TestCase):
 #include "kernel/gen/trap_names.inc"
 using namespace idroid::gen;
 // The route-socket hook `fd_replaced` calls; this harness links no bsd_if.cpp.
-__attribute__((weak)) void net_route_fd_closed(int) {}
+__attribute__((weak)) void net_route_fd_closed(int);
 namespace idroid {
 uint32_t g_log_mask = 0;
 void logf(const char*, ...) {}
