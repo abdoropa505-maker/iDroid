@@ -102,6 +102,7 @@ void net_lo_closed(int port);
 bool local_dgram(int fd);
 Sys net_dgram_write(int fd, iovec* iov, int count);
 bool net_route_fd(int fd);
+__attribute__((weak)) void net_route_fd_closed(int fd);  // bsd_if.cpp
 Sys net_route_write(int fd, uint64_t buf, size_t len);
 bool net_ctl_fd(int fd);
 Sys net_ctl_write(int fd, const void* buf, size_t len);
@@ -1520,8 +1521,6 @@ struct FdWatch {
 };
 FdWatch* fd_watches[std::size(fd_slots)];
 FdWatch*& fd_watch_list(int fd) { return fd_watches[static_cast<unsigned>(fd) % std::size(fd_slots)]; }
-
-__attribute__((weak)) void net_route_fd_closed(int fd);  // bsd_if.cpp
 
 void fd_replaced(int fd) {  // the caller holds fd_slot(fd)
   if (net_route_fd_closed) net_route_fd_closed(fd);
