@@ -363,7 +363,7 @@ uint64_t route_state(const NetworkRoute& route, const NetIfInfo& info, int32_t f
   uint64_t state = 1469598103934665603ull;
   for (uint64_t field : {static_cast<uint64_t>(route.addr), static_cast<uint64_t>(route.mask),
                          static_cast<uint64_t>(route.gateway), static_cast<uint64_t>(route.flags),
-                         static_cast<uint64_t>(flags), static_cast<uint64_t>(info.gateway)}) {
+                         static_cast<uint64_t>(flags)}) {
     state = (state ^ field) * 1099511628211ull;
   }
   return state;
@@ -421,10 +421,14 @@ void net_route_fd_closed(int fd) {
   for (size_t i = 0; i < kRouteSockets; ++i) {
     int expected = fd + 1;
     if (!g_route_guest[i].compare_exchange_strong(expected, 0)) continue;
-    const int own = g_route_own[i].load() - 1;
-    if (own < 0) continue;
+    // Reserve the entry first: a concurrent registration must not take this slot while
+    // its socket is being closed.
+    int expected_own = g_route_own[i].load();
+    if (expected_own == 0 || !g_route_own[i].compare_exchange_strong(expected_own, 0)) continue;
+    const int own = expected_own - 1;
     const int kept = other_descriptor(own, fd);
     if (kept >= 0) {
+      g_route_own[i] = expected_own;
       g_route_guest[i] = kept + 1;
       continue;
     }
@@ -432,7 +436,6 @@ void net_route_fd_closed(int fd) {
     // otherwise have us close its file.
     struct stat st {};
     if (!fstat(own, &st) && stamp_of(st) == g_route_stamp[i].load()) close(own);
-    g_route_own[i] = 0;
   }
   // No subscriber keeps a baseline: the next one takes the state it finds.
   if (!route_sockets_open()) g_route_notified_set = false;
@@ -503,18 +506,18 @@ void net_route_changed(const NetworkRoute& route) {
   for (size_t i = 0; i < kRouteSockets; ++i) {
     const int own = g_route_own[i].load() - 1;
     if (own < 0) continue;
-    // Take a duplicate first: it pins the socket this entry registered, so a guest
-    // replacing the number afterwards cannot receive the message, and the copy is
-    // what the identity is checked on.
-    const int copy = dup(own);
-    if (copy < 0) continue;
+    // Check before duplicating: a number the guest replaced refers to its own file now,
+    // and closing a copy of that could release locks the guest holds on it.
     struct stat st {};
-    if (fstat(copy, &st) || stamp_of(st) != g_route_stamp[i].load()) {
-      close(copy);
-      g_route_own[i] = 0;
-      g_route_guest[i] = 0;
+    if (fstat(own, &st) || stamp_of(st) != g_route_stamp[i].load()) {
+      int expected = own + 1;
+      if (g_route_own[i].compare_exchange_strong(expected, 0)) g_route_guest[i] = 0;
       continue;
     }
+    // The copy pins the socket through the send: whatever happens to the number after
+    // this, the message goes to the socket that registered.
+    const int copy = dup(own);
+    if (copy < 0) continue;
     send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
     close(copy);
   }

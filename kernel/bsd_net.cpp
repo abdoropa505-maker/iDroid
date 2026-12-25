@@ -5326,7 +5326,10 @@ int carplay_socket_alias(int closing, dev_t dev, ino_t ino) {
 // A guest's PF_ROUTE socket is a subscriber in its own right, so opening one starts the
 // monitor that NECP clients otherwise start. Defined outside the anonymous namespace: an
 // internal symbol is dropped and the guest's weak reference stays null.
-void net_route_socket_registered() { start_route_watch(); }
+void net_route_socket_registered() {
+  std::lock_guard<std::mutex> lock(g_necp_lock);
+  start_route_watch();
+}
 
 bool net_route_fd(int fd) {
   if (!g_has_routes) return false;
@@ -5357,7 +5360,8 @@ bool necp_has_route_watch() { return g_has_necp.load(std::memory_order_acquire);
 // A network-v4 file can outlive its publisher, e.g. a standalone guest
 // running against the app root. Check even when inotify is available.
 void necp_route_tick() {
-  if (!g_has_necp) return;
+  // A guest holding a PF_ROUTE socket is a subscriber even when no NECP client is open.
+  if (!g_has_necp && !(route_sockets_open && route_sockets_open())) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (have_clients()) refresh_route();
   else stop_unused_route_watch();
@@ -5519,7 +5523,7 @@ void necp_reset(NecpReset how) {
       g_has_nstat.store(false, std::memory_order_release);
     }
   }
-  if (!g_has_necp) return;
+  if (!g_has_necp && !(route_sockets_open && route_sockets_open())) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (g_route_source >= 0) close(g_route_source);
   g_route_source = -1;
@@ -5539,7 +5543,7 @@ void necp_reset(NecpReset how) {
   }
   std::erase_if(g_necp, [](const auto& d) { return d.fds.empty(); });
   g_has_necp = !g_necp.empty();
-  if (how != NecpReset::Spawn && have_clients()) {
+  if (have_clients() && (how != NecpReset::Spawn || (route_sockets_open && route_sockets_open()))) {
     start_route_watch();
     refresh_route();
   }

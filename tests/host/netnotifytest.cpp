@@ -221,6 +221,19 @@ int main() {
     fprintf(stderr, "the replacement file received a route notification\n");
     return 16;
   }
+  // The replacement is the guest's file: it must still be open and hold no message.
+  unsigned char replacement_data[64];
+  if (fcntl(replacement, F_GETFD) < 0 || read(replacement, replacement_data, sizeof replacement_data) != 0) {
+    fprintf(stderr, "the kernel closed or wrote to the file that took its number\n");
+    return 20;
+  }
+  // And the entry is gone: another change sends nothing either.
+  fixture.addr = htonl(0xc0a80134);
+  net_route_changed(fixture);
+  if (receive(second, message, sizeof message) >= 0) {
+    fprintf(stderr, "a dropped subscription still receives notifications\n");
+    return 21;
+  }
 
   // The last subscriber takes the baseline with it: a later first subscriber takes the
   // state it finds, not the one the first one left.
