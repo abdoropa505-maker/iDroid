@@ -177,8 +177,26 @@ final class DeviceCheck {
      */
     static String summary(List<String> log) {
         Missing missing = missing(log);
-        if (missing != null) return "- GPU check: refused, missing " + join(missing.names) + "\n";
+        // The last attempt speaks for the device: an attempt that refused and then one that did
+        // not finish is an inconclusive check, not a refusal, and device.txt must not say
+        // otherwise.
+        if (missing != null && refusedLast(log))
+            return "- GPU check: refused, missing " + join(missing.names) + "\n";
         return took(log) ? "- GPU check: passed\n" : "";
+    }
+
+    /** Where the probe's last attempt begins: a host states the driver it loaded first. */
+    private static int lastAttempt(List<String> log) {
+        for (int i = log.size() - 1; i >= 0; i--)
+            if (log.get(i).startsWith("gpu-host: Vulkan through")) return i;
+        return 0;
+    }
+
+    /** Whether the probe's last attempt ended on a refusal. */
+    private static boolean refusedLast(List<String> log) {
+        for (int i = lastAttempt(log); i < log.size(); i++)
+            if (features(log.get(i)) != null) return true;
+        return false;
     }
 
     private static String join(List<String> names) {

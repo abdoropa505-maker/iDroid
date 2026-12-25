@@ -147,6 +147,23 @@ public final class DeviceCheckTest {
                 + " runtime's floor: it lacks VkPhysicalDeviceFeatures.shaderInt64)",
                 "gpu-host: listening on @dev.idroid.panel.gpu-probe.2"), "- GPU check: passed\n");
         summary(Collections.emptyList(), "");
+        // A refusal, then an attempt that did not finish: the last attempt speaks, so the shared
+        // report says nothing about a refusal the probe did not end on.
+        summary(Arrays.asList("gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
+                ADRENO_740,
+                "gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
+                "gpu-host: quiesced (not clean)"), "");
+        // And the same refusal as the last attempt's is still a refusal.
+        summary(Arrays.asList("gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
+                "gpu-host: quiesced (not clean)",
+                "gpu-host: Vulkan through the driver in /data/app/lib/arm64/",
+                ADRENO_740),
+                "- GPU check: refused, missing VK_EXT_calibrated_timestamps;"
+                        + " VkPhysicalDeviceFeatures.shaderInt64;"
+                        + " VkPhysicalDeviceFeatures.shaderTessellationAndGeometryPointSize;"
+                        + " VkPhysicalDeviceVulkan12Features.shaderOutputLayer;"
+                        + " VkPhysicalDeviceVulkan12Features.shaderOutputViewportIndex;"
+                        + " the calibrateable time domain VK_TIME_DOMAIN_DEVICE_EXT\n");
 
         // What each name is, and that a name it does not know stays OTHER.
         if (!DeviceCheck.is(DeviceCheck.Need.SHADER_INT64, "VkPhysicalDeviceFeatures.shaderInt64")
