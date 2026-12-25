@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <mutex>
+#include <atomic>
 #include <vector>
 
 #include "darwin.h"
@@ -327,15 +327,29 @@ bool net_route_fd(int fd);  // bsd_net.cpp: is this fd still a guest PF_ROUTE so
 // the kernel to tell them when that state changes: without a message they keep
 // whatever they concluded when they subscribed, and an app that came up before
 // the default route did stays "offline" until it is relaunched (#210).
-std::mutex g_route_sockets_lock;
-std::vector<int> g_route_sockets;
-bool g_route_notified_set = false;
-NetworkRoute g_route_notified;
+//
+// A fixed array of atomics, not a vector behind a mutex: the guest forks a
+// process per app, and a child that inherits a held mutex would never release
+// it.
+// A slot holds the descriptor plus one, so a zero-filled array means "empty"
+// and descriptor 0 is still storable.
+constexpr int kRouteSockets = 16;
+std::atomic<int> g_route_sockets[kRouteSockets];
+std::atomic<uint64_t> g_route_notified{0};
+std::atomic<bool> g_route_notified_set{false};
 
 void route_socket_opened(int fd) {
-  std::lock_guard<std::mutex> lock(g_route_sockets_lock);
-  if (std::find(g_route_sockets.begin(), g_route_sockets.end(), fd) == g_route_sockets.end())
-    g_route_sockets.push_back(fd);
+  for (auto& slot : g_route_sockets) {
+    int empty = 0;
+    if (slot.compare_exchange_strong(empty, fd + 1)) return;
+    if (empty == fd + 1) return;  // already registered
+  }
+}
+
+bool route_sockets_open() {
+  for (auto& slot : g_route_sockets)
+    if (slot.load() != 0) return true;
+  return false;
 }
 
 // One RTM_IFINFO for en0 in its current state: the same message NET_RT_IFLIST
@@ -356,42 +370,57 @@ size_t ifinfo_message(uint8_t* out, size_t cap) {
   memcpy(out + 4, &addrs, 4);
   memcpy(out + 8, &flags, 4);
   memcpy(out + 12, &index, 2);
-  uint8_t* id = out + 16;
-  id[0] = 0x06;  // IFT_ETHER
-  if (const uint8_t* mac = device_id::mac_wifi()) {
-    id[3] = 6;
-    id[4] = 14;
-    memcpy(out + hdr_len + 8, mac, 6);
-  }
+  uint8_t* id = out + 16;  // if_data64 begins here in if_msghdr
+  id[0] = 0x06;            // ifi_type: IFT_ETHER
   uint32_t mtu = 1500;
   memcpy(id + 8, &mtu, 4);
   interface_stats(id, false, false);
+  // The link-layer record that follows: a sockaddr_dl naming en0, with the
+  // address in its data and its lengths filled in, as XNU writes it.
+  uint8_t* sdl = out + hdr_len;
+  sdl[0] = static_cast<uint8_t>(sdl_len);  // sdl_len
+  sdl[1] = 18;                             // AF_LINK
+  memcpy(sdl + 2, &index, 2);              // sdl_index
+  sdl[4] = 0x06;                           // IFT_ETHER
+  sdl[5] = 0;                              // sdl_nlen
+  const uint8_t* mac = device_id::mac_wifi();
+  sdl[6] = mac ? 6 : 0;                    // sdl_alen
+  sdl[7] = 0;                              // sdl_slen
+  if (mac) memcpy(sdl + 8, mac, 6);
+  id[3] = sdl[6];  // ifi_addrlen
+  id[4] = sdl[6] ? 14 : 0;
   return hdr_len + sdl_len;
 }
 
 // Called when the default route or the interface state changes. Every open
-// PF_ROUTE socket gets one message; a route that did not change sends none.
+// PF_ROUTE socket gets one message; a state that did not change sends none.
 void net_route_changed(const NetworkRoute& route) {
-  {
-    std::lock_guard<std::mutex> lock(g_route_sockets_lock);
-    if (g_route_notified_set && g_route_notified == route) return;
-    g_route_notified = route;
-    g_route_notified_set = true;
-    if (g_route_sockets.empty()) return;
-  }
+  const uint64_t state = (static_cast<uint64_t>(route.addr) << 32) ^ route.mask ^
+                         (static_cast<uint64_t>(route.gateway) << 16) ^
+                         (static_cast<uint64_t>(route.flags) << 8) ^
+                         static_cast<uint64_t>(en0_flags(net_if_info()));
+  if (g_route_notified_set.load() && g_route_notified.load() == state) return;
+  g_route_notified = state;
+  g_route_notified_set = true;
+
   uint8_t message[112 + 24];
   const size_t len = ifinfo_message(message, sizeof message);
   if (!len) return;
-  std::lock_guard<std::mutex> lock(g_route_sockets_lock);
-  for (auto it = g_route_sockets.begin(); it != g_route_sockets.end();) {
-    // The guest may have closed it, and the descriptor number may belong to
-    // something else now: check it is still the same route socket first.
-    if (!net_route_fd(*it)) {
-      it = g_route_sockets.erase(it);
+  for (auto& slot : g_route_sockets) {
+    const int fd = slot.load() - 1;
+    if (fd < 0) continue;
+    // The guest may have closed it and the number been reused: check it is
+    // still the same route socket, and send on a duplicate so a close racing
+    // this cannot land on someone else's descriptor.
+    if (!net_route_fd(fd)) {
+      int expected = fd + 1;
+      slot.compare_exchange_strong(expected, 0);
       continue;
     }
-    send(*it, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
-    ++it;
+    const int copy = dup(fd);
+    if (copy < 0) continue;
+    send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    close(copy);
   }
 }
 

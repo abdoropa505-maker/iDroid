@@ -64,6 +64,7 @@ namespace idroid::trap {
 // interface layer still links: there is nothing to notify then.
 __attribute__((weak)) void route_socket_opened(int fd);
 __attribute__((weak)) void net_route_changed(const NetworkRoute& route);
+__attribute__((weak)) bool route_sockets_open();
 bool net_route_fd(int fd);
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
@@ -4682,6 +4683,9 @@ void start_route_watch() {
 }
 
 bool have_clients() {
+  // A guest holding a PF_ROUTE socket waits for our notifications, so it keeps
+  // the route monitor alive as much as an NECP client does.
+  if (route_sockets_open && route_sockets_open()) return true;
   return std::any_of(g_necp.begin(), g_necp.end(), [](const auto& d) { return d.state->nclients != 0; });
 }
 
