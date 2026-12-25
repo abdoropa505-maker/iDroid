@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <sys/stat.h>
 #include <vector>
 
 #include "darwin.h"
@@ -331,24 +332,68 @@ bool net_route_fd(int fd);  // bsd_net.cpp: is this fd still a guest PF_ROUTE so
 // A fixed array of atomics, not a vector behind a mutex: the guest forks a
 // process per app, and a child that inherits a held mutex would never release
 // it.
-// A slot holds the descriptor plus one, so a zero-filled array means "empty"
-// and descriptor 0 is still storable.
+// Two numbers per slot, both stored plus one so a zero-filled array means
+// "empty": the guest's descriptor, used only to notice that it went away, and a
+// duplicate the kernel holds itself. The subscription belongs to the socket, so
+// a guest that closes its descriptor and keeps a duplicate of it still hears
+// about route changes.
 constexpr int kRouteSockets = 16;
-std::atomic<int> g_route_sockets[kRouteSockets];
+std::atomic<int> g_route_guest[kRouteSockets];
+std::atomic<int> g_route_own[kRouteSockets];
 std::atomic<uint64_t> g_route_notified{0};
 std::atomic<bool> g_route_notified_set{false};
 
 void route_socket_opened(int fd) {
-  for (auto& slot : g_route_sockets) {
+  for (size_t i = 0; i < kRouteSockets; ++i) {
     int empty = 0;
-    if (slot.compare_exchange_strong(empty, fd + 1)) return;
-    if (empty == fd + 1) return;  // already registered
+    if (!g_route_guest[i].compare_exchange_strong(empty, fd + 1)) {
+      if (empty == fd + 1) return;  // already registered
+      continue;
+    }
+    const int own = dup(fd);
+    if (own < 0) {
+      g_route_guest[i] = 0;
+      return;
+    }
+    g_route_own[i] = own + 1;
+    return;
+  }
+}
+
+// Another descriptor of this process that refers to the same socket as `own`.
+int other_descriptor(int own, int skip) {
+  struct stat mine {};
+  if (fstat(own, &mine)) return -1;
+  for (int fd = 0; fd < 1024; ++fd) {
+    if (fd == own || fd == skip) continue;
+    struct stat st {};
+    if (fstat(fd, &st)) continue;
+    if (st.st_dev == mine.st_dev && st.st_ino == mine.st_ino) return fd;
+  }
+  return -1;
+}
+
+// The guest closed or replaced this descriptor. If it was a route socket, the
+// subscription moves to a surviving duplicate, or ends with the socket.
+void net_route_fd_closed(int fd) {
+  for (size_t i = 0; i < kRouteSockets; ++i) {
+    int expected = fd + 1;
+    if (!g_route_guest[i].compare_exchange_strong(expected, 0)) continue;
+    const int own = g_route_own[i].load() - 1;
+    if (own < 0) continue;
+    const int kept = other_descriptor(own, fd);
+    if (kept >= 0) {
+      g_route_guest[i] = kept + 1;
+      continue;
+    }
+    g_route_own[i] = 0;
+    close(own);
   }
 }
 
 bool route_sockets_open() {
-  for (auto& slot : g_route_sockets)
-    if (slot.load() != 0) return true;
+  for (auto& own : g_route_own)
+    if (own.load() != 0) return true;
   return false;
 }
 
@@ -406,21 +451,10 @@ void net_route_changed(const NetworkRoute& route) {
   uint8_t message[112 + 24];
   const size_t len = ifinfo_message(message, sizeof message);
   if (!len) return;
-  for (auto& slot : g_route_sockets) {
-    const int fd = slot.load() - 1;
-    if (fd < 0) continue;
-    // The guest may have closed it and the number been reused: check it is
-    // still the same route socket, and send on a duplicate so a close racing
-    // this cannot land on someone else's descriptor.
-    if (!net_route_fd(fd)) {
-      int expected = fd + 1;
-      slot.compare_exchange_strong(expected, 0);
-      continue;
-    }
-    const int copy = dup(fd);
-    if (copy < 0) continue;
-    send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
-    close(copy);
+  for (size_t i = 0; i < kRouteSockets; ++i) {
+    const int own = g_route_own[i].load() - 1;
+    if (own < 0) continue;  // our own duplicate: the number cannot be reused
+    send(own, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
   }
 }
 

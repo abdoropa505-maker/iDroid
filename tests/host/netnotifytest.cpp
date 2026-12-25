@@ -58,6 +58,7 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
 }
 Sys net_mib(const int*, unsigned, uint64_t, uint64_t);
 void route_socket_opened(int fd);
+void net_route_fd_closed(int fd);
 bool net_route_fd(int) { return true; }  // the test socket is the one registered
 void net_route_changed(const NetworkRoute& route);
 }  // namespace idroid::trap
@@ -150,6 +151,25 @@ int main() {
   if (flags & 0x1) {
     fprintf(stderr, "interface still says up (%#x) after the route went away\n", flags);
     return 9;
+  }
+
+  // The subscription belongs to the socket, not to the number that opened it: a
+  // guest that duplicates the socket and closes the original keeps receiving.
+  const int dup_fd = dup(fd);
+  if (dup_fd < 0) {
+    fprintf(stderr, "cannot duplicate the test socket\n");
+    return 10;
+  }
+  net_route_fd_closed(fd);
+  close(fd);
+  fixture.addr = htonl(0xc0a80132);
+  fixture.mask = htonl(0xffffff00);
+  fixture.gateway = htonl(0xc0a80101);
+  fixture.flags = 1;
+  net_route_changed(fixture);
+  if (receive(dup_fd, message, sizeof message) < 136) {
+    fprintf(stderr, "the duplicate lost the subscription when the original closed\n");
+    return 11;
   }
 
   printf("route notifications: up and down reach the guest's PF_ROUTE socket\n");
