@@ -1739,8 +1739,10 @@ public class MainActivity extends Activity {
                 LocationLink.start(this);
             if (cur == Device.MAC)
                 WifiLink.refresh();
-            if (!LocationLink.granted(this))
-                android.widget.Toast.makeText(this, R.string.location_denied,
+            // Only the guest has Maps to place, and a toast is not something to tap: the row in
+            // Permissions is where the change is made.
+            if (cur.ios() && !LocationLink.granted(this))
+                android.widget.Toast.makeText(this, R.string.location_denied_toast,
                         android.widget.Toast.LENGTH_LONG).show();
         } else if (request == BluetoothPower.PERMISSION)
             bluetooth.permissionResult(results.length > 0);

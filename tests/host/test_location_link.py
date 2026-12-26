@@ -56,6 +56,21 @@ STUBS = {
         public static final class string {
             public static final int location_why = 0;
             public static final int location_denied = 0;
+            public static final int location_access = 0;
+            public static final int location_continue = 0;
+        }
+    """,
+    "android.content.DialogInterface": """
+        public interface OnClickListener { void onClick(Object dialog, int which); }
+    """,
+    "dev.idroid.panel.Dialogs": """
+        public static Builder builder(android.content.Context c) { return new Builder(); }
+        public static class Builder {
+            public Builder setTitle(int id) { return this; }
+            public Builder setMessage(int id) { return this; }
+            public Builder setPositiveButton(int id, android.content.DialogInterface.OnClickListener l) { return this; }
+            public Builder setNegativeButton(int id, android.content.DialogInterface.OnClickListener l) { return this; }
+            public void show() {}
         }
     """,
     "android.location.Location": """
@@ -367,7 +382,7 @@ class LocationLinkTest(unittest.TestCase):
     def test_fix_filter(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            interfaces = {"LocationListener"}
+            interfaces = {"LocationListener", "DialogInterface"}
             base = {"Activity": " extends android.content.Context"}
             for qualified, body in STUBS.items():
                 package, name = qualified.rsplit(".", 1)
