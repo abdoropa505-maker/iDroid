@@ -96,13 +96,13 @@ final class VideoEncoderLink {
         // in what order, is EncoderSelection's, so a phone's reported list can be run through
         // that same choice without the phone. An empty plan is the one case that used to end
         // here in silence, and it now says why.
-        // Only the encoders this link could use answer the choice: a software codec or another
-        // mime in the list would be described as a reason the encoder is missing, which is not
-        // what the phone is short of.
+        // Encoders for this mime only: another mime in the list would be described as a reason the
+        // encoder is missing, which is not what the phone is short of. Software encoders stay in,
+        // because a phone that has only those is a different answer from a phone that has none.
         List<MediaCodecCandidate> candidates = new ArrayList<>(infos.length);
         for (MediaCodecInfo entry : infos)
-            if (entry.isEncoder() && !entry.isAlias() && entry.isHardwareAccelerated()
-                    && !entry.isSoftwareOnly() && Arrays.asList(entry.getSupportedTypes()).contains(mime))
+            if (entry.isEncoder() && !entry.isAlias()
+                    && Arrays.asList(entry.getSupportedTypes()).contains(mime))
                 candidates.add(new MediaCodecCandidate(entry, mime, w, h, rate, screen, carplay));
         EncoderSelection.Plan plan = EncoderSelection.select(candidates, bits);
         if (plan.choices.isEmpty()) {

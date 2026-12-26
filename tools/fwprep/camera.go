@@ -258,7 +258,14 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 					}
 					if lens.encodes(w, h) {
 						f = key
-						formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
+						// 720p already has a format of its own, made above from the lens's own
+						// stream: a preset that lands on it keeps that one instead of a second
+						// entry with the same size.
+						if key == "1280x720" && video == "720p30" {
+							f = video
+						} else {
+							formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
+						}
 						break
 					}
 					// The lens captures this size but the encoder cannot take it: record at the
