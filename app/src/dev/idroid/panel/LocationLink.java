@@ -39,6 +39,8 @@ final class LocationLink {
     private static final float COARSE_REJECT_MIN_M = 60f;
     private static final String ASKED = "location-asked";  // the "panel" preferences' key
     private static final String WIFI_ASKED = "wifi-location-asked";
+    /** The activity whose reason dialog is on screen, so a second ask does not stack another. */
+    private static Activity asking;
 
     static final int DEMAND_OFF = 0;
     static final int DEMAND_BALANCED = 1;
@@ -82,21 +84,30 @@ final class LocationLink {
     /**
      * Asks for the permission once, at the first start where it is not granted: a no is
      * remembered here, and the user can still grant it later in Android's settings (start
-     * checks the grant each time).
+     * checks the grant each time). Only Continue counts as the ask; dismissing the reason
+     * leaves the permission unasked, so the next start offers it again.
      */
     static void ask(Activity a) {
         if (granted(a)) return;
         android.content.SharedPreferences prefs = a.getSharedPreferences("panel", Context.MODE_PRIVATE);
-        if (prefs.getBoolean(ASKED, false)) return;
-        prefs.edit().putBoolean(ASKED, true).apply();
+        if (prefs.getBoolean(ASKED, false) || asking == a) return;
+        asking = a;
         // The reason gets its own step: a toast can be gone before Android's dialog is read, and
         // then the user is asked without knowing what for.
         Dialogs.builder(a)
                 .setTitle(R.string.location_access)
                 .setMessage(R.string.location_why)
-                .setPositiveButton(R.string.location_continue, (d, w) -> a.requestPermissions(
-                        new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST))
+                .setPositiveButton(R.string.location_continue, (d, w) -> {
+                    if (asking == a) asking = null;
+                    // Only Continue uses up the one system prompt behind this dialog: dismissing
+                    // it was not an answer, so the next start asks again.
+                    prefs.edit().putBoolean(ASKED, true).apply();
+                    a.requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST);
+                })
+                .setOnCancelListener(d -> {
+                    if (asking == a) asking = null;
+                })
                 .show();
     }
 
