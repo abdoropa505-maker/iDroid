@@ -459,11 +459,12 @@ void net_route_fd_closed(int fd) {
 }
 
 // A forked child inherits the registry: its copies would deliver a second message to the
-// same socket, which the parent already notifies. It starts its own when it opens one.
+// same socket, which the parent already notifies. It forgets them here and registers its own
+// when it opens one. The copies stay open in the child rather than being closed: the fork
+// path is where the child's descriptors are still being settled, and closing one there would
+// disturb it.
 void net_route_after_fork() {
   for (size_t i = 0; i < kRouteSockets; ++i) {
-    const int own = g_route_own[i].load() - 1;
-    if (own >= 0) close(own);
     g_route_own[i] = 0;
     g_route_guest[i] = 0;
     g_route_busy[i] = false;

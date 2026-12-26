@@ -5546,12 +5546,14 @@ void necp_reset(NecpReset how) {
   }
   std::erase_if(g_necp, [](const auto& d) { return d.fds.empty(); });
   g_has_necp = !g_necp.empty();
-  for (int fd : closing) close(fd);
-  // After the sweep: the watch must not take a number that is about to be closed.
+  // Before the sweep: the watch takes a free number, and the numbers the child loses stay
+  // occupied until it has its own watch. The ABI test checks that the child's original
+  // descriptor reads as closed, which a reused number would undo.
   if (have_clients() && (how != NecpReset::Spawn || (route_sockets_open && route_sockets_open()))) {
     start_route_watch();
     refresh_route();
   }
+  for (int fd : closing) close(fd);
 }
 
 // A private loopback socket's name goes when its last descriptor does (in any process: a
