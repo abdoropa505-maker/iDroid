@@ -201,7 +201,9 @@ bool prepare_write(uint64_t, uint64_t) { return false; }
 namespace kevent {
 bool watch_network(int fd) {
   if (lazy_epoll && probe_epoll < 0) probe_epoll = epoll_create1(EPOLL_CLOEXEC);
-  route_source = fd;
+  // A negative fd asks for the periodic check and leaves the watched source alone,
+  // the way the real one does.
+  if (fd >= 0) route_source = fd;
   return true;
 }
 void wake_timers() {}
