@@ -577,18 +577,30 @@ final class CameraLink implements Closeable {
 
     private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {
         Size preview = previewSize(context, sizes);
+        Size existing = existingStill(context, info, sizes, preview);
         Size larger = largerStill(context, info, sizes, preview);
-        if (larger != null) return larger;
-        // Nothing better qualifies, so this is exactly what the method returned before and no phone
-        // loses the still it has today. On 8 GB phones pairing a 12 MP YUV_420_888 burst stream with
-        // the preview spikes Android's camera HAL (DMA-BUF/ISP rings), ImageReader and the guest's
-        // pixel-buffer pools by hundreds of megabytes and triggers LMK seconds after Camera opens,
-        // which is why that class keeps the preview's own stream.
+        // Only when it is a real gain over what this phone got before the budget existed: a
+        // candidate that is smaller than that still would take resolution away from the phones
+        // that have it today, which is not this change's to do.
+        if (larger != null && (existing == null || usablePixels(larger) > usablePixels(existing)))
+            return larger;
+        return existing;
+    }
+
+    /**
+     * The still this method answered before the memory budget: the preview's own stream on 8 GB
+     * phones, which is the size the burst stream is kept away from, and the largest published size
+     * on a camera with BURST_CAPTURE. On 8 GB phones pairing a 12 MP YUV_420_888 burst stream with
+     * the preview spikes Android's camera HAL (DMA-BUF/ISP rings), ImageReader and the guest's
+     * pixel-buffer pools by hundreds of megabytes and triggers LMK seconds after Camera opens,
+     * which is why that class keeps the preview's own stream.
+     */
+    private static Size existingStill(Context context, CameraCharacteristics info, Size[] sizes, Size preview) {
         if (constrainedMemory(context)) {
             if (preview != null) return preview;
             return selectSmallestSize(sizes, 4096, 3072);
         }
-        int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        int[] caps = info != null ? info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) : null;
         if (caps != null) {
             for (int cap : caps)
                 if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE)
@@ -623,12 +635,12 @@ final class CameraLink implements Closeable {
             // fail the next camera prepare rather than take a bigger photo.
             if (Math.max(w, h) > STILL_MAX_LONG_SIDE || Math.min(w, h) > STILL_MAX_SHORT_SIDE) continue;
             if (usablePixels(size) < wanted) continue;
-            // A JPEG still costs the session nothing. A paired YUV still is part of the repeating
-            // request: it has to sustain 30 fps itself and must not lower the rate the preview alone
-            // reaches.
-            if (!supportsSize(jpegSizes(info), size)
-                    && (map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size) > 33_333_333L
-                        || advertisedMaxFrameRate(context, info, preview, size, false) < base)) continue;
+            // A still the guest takes as YUV is part of the repeating request: it has to sustain
+            // 30 fps itself and must not lower the rate the preview alone reaches. The guest can ask
+            // for YUV even where the camera offers JPEG for the size, so the timing holds for every
+            // candidate and not only for the ones without JPEG.
+            if (map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size) > 33_333_333L
+                    || advertisedMaxFrameRate(context, info, preview, size, false) < base) continue;
             if (best == null || usablePixels(size) > usablePixels(best)) best = size;
         }
         return best;
