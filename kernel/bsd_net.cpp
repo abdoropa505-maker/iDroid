@@ -61,6 +61,8 @@ namespace idroid { extern char g_exe_path[1024]; }
 
 namespace idroid::trap {
 bool net_route_fd(int fd);
+__attribute__((weak)) void net_route_changed(const NetworkRoute& route);
+__attribute__((weak)) bool route_sockets_open();
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
 bool local_dgram(int fd);
@@ -4677,6 +4679,9 @@ void start_route_watch() {
 }
 
 bool have_clients() {
+  // A guest holding a PF_ROUTE socket waits for our notifications, so it keeps
+  // the route monitor alive as much as an NECP client does.
+  if (route_sockets_open && route_sockets_open()) return true;
   return std::any_of(g_necp.begin(), g_necp.end(), [](const auto& d) { return d.state->nclients != 0; });
 }
 
@@ -4719,6 +4724,9 @@ void refresh_route() {
       g_route_last = {};
     }
   }
+  // A guest holding a PF_ROUTE socket learns about the change the way it would on a
+  // device: one RTM_IFINFO, whether or not an NECP client happens to be open.
+  if (net_route_changed) net_route_changed(route);
   // Preserve main's DNS-only changes, and notify same-address transport/cost changes too.
   const uint32_t dns_hash = route.routed() ? host_dns4_hash() : 0;
   uint32_t generation = 0;
