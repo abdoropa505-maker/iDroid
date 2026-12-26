@@ -80,6 +80,20 @@ final class LauncherMode {
         if (LauncherHome.pickerOnStart(on, home, wasHome)) picker(a);
     }
 
+    /**
+     * The same for a change made inside the app that takes the setting's ground away, where no
+     * start of the panel follows: the installed system deleted. The alias needs that system
+     * (applies), so it may not outlive it and wait for the next start to go; a phone left
+     * without a Home app is shown Android's picker here, as on a start.
+     */
+    static void recheck(Activity a) {
+        if (WatchActivity.companion) return;
+        boolean on = enabled(a);
+        boolean wasHome = !on && isHome(a);
+        setAlias(a, on);
+        if (LauncherHome.pickerOnStart(on, false, wasHome)) picker(a);
+    }
+
     private static void setAlias(Context c, boolean on) {
         ComponentName component = alias(c);
         PackageManager pm = c.getPackageManager();

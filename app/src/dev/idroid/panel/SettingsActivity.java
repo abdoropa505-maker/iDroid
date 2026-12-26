@@ -2624,6 +2624,9 @@ public final class SettingsActivity extends Activity {
                         }
                         final boolean all = moved;
                         runOnUiThread(() -> {
+                            // The system launcher mode needs is gone: the alias goes with it, and a
+                            // phone that was left without a Home app is shown Android's picker.
+                            LauncherMode.recheck(this);
                             if (now) {
                                 // The app opens again at the guide's firmware step: this device went
                                 // through the steps before it already. A root that could not be moved
