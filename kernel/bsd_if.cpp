@@ -29,6 +29,36 @@
 #include "wifi.h"
 
 namespace idroid::trap {
+
+// The route the monitor last settled on, including the outage grace period it applies for
+// NECP. A query that reads the record alone would answer "no route" while the grace still
+// holds one up, and a notification sent in the same moment would contradict it.
+std::atomic<uint32_t> g_settled[4];  // addr, mask, gateway, flags
+std::atomic<uint32_t> g_settled_seq{0};
+
+void net_route_publish_settled(const NetworkRoute& route) {
+  g_settled_seq.fetch_add(1, std::memory_order_acq_rel);  // odd: a write is in progress
+  g_settled[0].store(route.addr, std::memory_order_relaxed);
+  g_settled[1].store(route.mask, std::memory_order_relaxed);
+  g_settled[2].store(route.gateway, std::memory_order_relaxed);
+  g_settled[3].store(route.flags, std::memory_order_relaxed);
+  g_settled_seq.fetch_add(1, std::memory_order_acq_rel);
+}
+
+NetworkRoute route_settled() {
+  for (int tries = 0; tries < 4; ++tries) {
+    const uint32_t before = g_settled_seq.load(std::memory_order_acquire);
+    if (before & 1) continue;  // a write is in progress
+    NetworkRoute route{};
+    route.addr = g_settled[0].load(std::memory_order_relaxed);
+    route.mask = g_settled[1].load(std::memory_order_relaxed);
+    route.gateway = g_settled[2].load(std::memory_order_relaxed);
+    route.flags = g_settled[3].load(std::memory_order_relaxed);
+    if (g_settled_seq.load(std::memory_order_acquire) == before) return route;
+  }
+  return network_route();
+}
+
 namespace {
 namespace d = idroid::darwin;
 
@@ -102,7 +132,16 @@ uint32_t ipv4_source(uint32_t destination) {
 }
 
 NetIfInfo net_if_info() {
-  const auto route = network_route();
+  auto route = network_route();
+  // The record has no route but the grace period still holds one up: answer with it, so a
+  // query and a notification taken at the same moment describe the same network.
+  if (!route.addr) {
+    const NetworkRoute settled = route_settled();
+    if (settled.addr) {
+      route = settled;
+      route.published = true;  // the monitor named its address, mask and gateway itself
+    }
+  }
   if (!route.addr || route.published) return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0};
   NetIfInfo info{route.addr};
   const uint32_t dest = htonl(0xc0000201);

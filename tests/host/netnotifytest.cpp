@@ -63,6 +63,7 @@ void route_socket_opened(int fd);
 void net_route_fd_closed(int fd);
 bool net_route_fd(int) { return true; }  // the test socket is the one registered
 void net_route_changed(const NetworkRoute& route);
+void net_route_publish_settled(const NetworkRoute& route);
 }  // namespace idroid::trap
 
 namespace {
@@ -278,6 +279,28 @@ int main() {
   if (receive(third, message, sizeof message) >= 0) {
     fprintf(stderr, "a new first subscriber was told about a change it never saw\n");
     return 19;
+  }
+
+  // The grace period the monitor applies is what the guest reads: a route that vanished but
+  // is still held up answers as up, and the notification says the same.
+  NetworkRoute held_route{};
+  held_route.addr = htonl(0xc0a80132);
+  held_route.mask = htonl(0xffffff00);
+  held_route.gateway = htonl(0xc0a80101);
+  held_route.flags = 1;
+  held_route.published = true;
+  net_route_publish_settled(held_route);
+  fixture = NetworkRoute{};  // the record lost the route this instant
+  net_route_changed(fixture);
+  if (receive(third, message, sizeof message) < 136) {
+    fprintf(stderr, "no notification for the route going away\n");
+    return 23;
+  }
+  int32_t held_flags = 0;
+  memcpy(&held_flags, message + 8, 4);
+  if (!(held_flags & 0x1)) {
+    fprintf(stderr, "a route the grace period holds up was reported down\n");
+    return 24;
   }
 
   printf("route notifications: up and down reach the guest's PF_ROUTE socket\n");
