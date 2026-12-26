@@ -44,6 +44,8 @@ final class Gpu {
     private static final String MAC_BUNDLE = "assets/gpu-mac/reims-graphics.bundle/";
     /** The GPU's host, as the package carries it. */
     static final String HOST = "libgpuhost.so";
+    /** The library the host holds the device with: with the host, it is what the floor judges. */
+    static final String VULKAN = "libreims_vgpu.so";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libidroidrelay.so"};
 
     private Gpu() { }
@@ -64,13 +66,15 @@ final class Gpu {
     /** Beside the root: the driver the last host that took a device had ("system", "turnip", "panvk"). */
     static final String DRIVER = "gpu-driver";
     /**
-     * The floor refusal: the system build and the host binary it was seen with. An app update
-     * that leaves the host alone keeps it; one that changes the host does not, since the floor
-     * may have moved with it.
+     * The floor refusal: the system build and the two binaries the floor is judged by, the host
+     * and its Vulkan library. An app update that leaves both alone keeps it; one that changes
+     * either does not, since the floor may have moved with it.
      */
     private static final String TURNIP_FIRST = "gpu-turnip-first";
-    /** The host binary's digest, kept against its length and time so it is computed once. */
-    private static final String HOST_ID = "gpu-host-id";
+    /** Those two binaries' digests, kept against their length and time so each is computed once. */
+    private static final String FLOOR_ID = "gpu-floor-id";
+    /** What the floor is judged by: the host, and the library it holds the device with. */
+    private static final String[] FLOOR_LIBRARIES = {HOST, VULKAN};
 
     enum Driver {
         SYSTEM("system", "the device's driver"),
@@ -689,31 +693,49 @@ final class Gpu {
      * Null when the host cannot be read, which leaves the order as it was.
      */
     private static String floorKey(File home, Context c) {
-        String host = hostIdentity(home, c);
-        return host != null ? Build.FINGERPRINT + " " + host : null;
+        StringBuilder key = new StringBuilder(Build.FINGERPRINT);
+        for (String name : FLOOR_LIBRARIES) {
+            String id = libraryIdentity(home, c, name);
+            // Without both identities there is no key: the record is treated as absent.
+            if (id == null) return null;
+            key.append(' ').append(id);
+        }
+        return key.toString();
     }
 
     /**
-     * The host binary's contents as a digest, kept beside the root against its length and time so
-     * that it is computed once per install rather than once per boot. Null when the file is
-     * missing or cannot be read.
+     * A library's contents as a digest, kept beside the root against its length and time so that
+     * it is computed once per install rather than once per boot: one line each, the name, the
+     * length, the time and the digest. Null when the file is missing or cannot be read.
      */
-    private static String hostIdentity(File home, Context c) {
-        File host = new File(c.getApplicationInfo().nativeLibraryDir, HOST);
-        long length = host.length(), time = host.lastModified();
+    private static String libraryIdentity(File home, Context c, String name) {
+        File file = new File(c.getApplicationInfo().nativeLibraryDir, name);
+        long length = file.length(), time = file.lastModified();
         if (length <= 0) return null;
-        File cache = home != null ? new File(home, HOST_ID) : null;
+        File cache = home != null ? new File(home, FLOOR_ID) : null;
         List<String> kept = cache != null ? Kernel.lines(cache) : Collections.emptyList();
-        if (kept.size() >= 3 && kept.get(0).equals(Long.toString(length))
-                && kept.get(1).equals(Long.toString(time)))
-            return kept.get(2);
-        String hash = digest(host);
+        List<String> others = new ArrayList<>();
+        String found = null;
+        for (String line : kept) {
+            String[] parts = line.split(" ", 4);
+            if (parts.length == 4 && parts[0].equals(name)
+                    && parts[1].equals(Long.toString(length)) && parts[2].equals(Long.toString(time)))
+                found = parts[3];
+            else if (!parts[0].equals(name))
+                others.add(line);
+        }
+        if (found != null) return found;
+        String hash = digest(file);
         if (hash == null) return null;
         if (cache != null) {
+            StringBuilder lines = new StringBuilder();
+            for (String line : others) lines.append(line).append('\n');
+            lines.append(name).append(' ').append(length).append(' ').append(time)
+                    .append(' ').append(hash).append('\n');
             try (FileOutputStream out = new FileOutputStream(cache)) {
-                out.write((length + " " + time + " " + hash + "\n").getBytes(StandardCharsets.UTF_8));
+                out.write(lines.toString().getBytes(StandardCharsets.UTF_8));
             } catch (IOException e) {
-                Log.w(TAG, "cannot keep the host binary's digest in " + home, e);
+                Log.w(TAG, "cannot keep the floor binaries' digests in " + home, e);
             }
         }
         return hash;

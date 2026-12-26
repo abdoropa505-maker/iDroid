@@ -79,16 +79,18 @@ public final class GpuDriverOrderTest {
         // (which is the attempt the record saves), and a new host binary or a new system build
         // drops the refusal so the device's own driver is tried again.
         record("system", "turnip", true, "the probe's evidence");
-        String host1 = "fp1 host1", host2 = "fp1 host2", system2 = "fp2 host1";
-        boot(false, "stamp1", null, null, host1, null, "a first install with no refusal");
-        boot(true, "stamp1", "turnip", "stamp1", host1, host1, "the boot that remembered Turnip");
-        boot(true, "stamp1", "turnip", "stamp1", host1, host1, "a later boot of the same install");
-        boot(true, "stamp2", "turnip", "stamp1", host1, host1,
-                "an app update that leaves the host binary alone");
-        boot(false, "stamp2", "turnip", "stamp1", host2, host1,
-                "an app update that changes the host binary");
-        boot(false, "stamp2", "turnip", "stamp1", system2, host1, "a system update");
-        boot(false, "stamp2", "turnip", "stamp1", null, host1, "no host identity to read");
+        String same = "fp1 host1 runtime1", host2 = "fp1 host2 runtime1",
+                runtime2 = "fp1 host1 runtime2", system2 = "fp2 host1 runtime1";
+        boot(false, "stamp1", null, null, same, null, "a first install with no refusal");
+        boot(true, "stamp1", "turnip", "stamp1", same, same, "the boot that remembered Turnip");
+        boot(true, "stamp1", "turnip", "stamp1", same, same, "a later boot of the same install");
+        boot(true, "stamp2", "turnip", "stamp1", same, same,
+                "an app update that leaves the host and its library alone");
+        boot(false, "stamp2", "turnip", "stamp1", host2, same, "an app update that changes the host");
+        boot(false, "stamp2", "turnip", "stamp1", runtime2, same,
+                "an app update that changes the Vulkan library");
+        boot(false, "stamp2", "turnip", "stamp1", system2, same, "a system update");
+        boot(false, "stamp2", "turnip", "stamp1", null, same, "no identity to read");
 
         System.out.println("GpuDriverOrderTest passed");
     }
