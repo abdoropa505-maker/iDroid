@@ -4692,6 +4692,9 @@ void stop_unused_route_watch() {
   if (have_clients() || g_route_source < 0) return;
   close(g_route_source);
   g_route_source = -1;
+  // The grace the monitor was holding up goes with the monitor: a query after this must not
+  // answer with a route nothing is watching any more.
+  if (net_route_publish_settled) net_route_publish_settled(NetworkRoute{});
 }
 
 // A route lookup that fails once (Android moving the default network between Wi-Fi and

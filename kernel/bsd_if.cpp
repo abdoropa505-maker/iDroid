@@ -585,6 +585,7 @@ bool notify_slot(size_t i, const uint8_t* message, size_t len) {
     return true;
   }
   send(own, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
+  g_route_owe[i] = false;  // it has this change; the next one is a change again
   route_slot_release(i);
   return true;
 }
