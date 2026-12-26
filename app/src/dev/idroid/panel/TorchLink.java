@@ -345,6 +345,9 @@ final class TorchLink {
             }
             if (torch != null) {
                 torch.set(op == REQUEST_ON);
+                // The camera applies this on its own thread. Publish now so the guest's status
+                // reflects the request instead of the standalone state it replaced.
+                publishStatus();
                 return;
             }
             if (op == REQUEST_RELEASE) {

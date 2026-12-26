@@ -1720,7 +1720,14 @@ final class CameraLink implements Closeable {
 
     private void setTorch(boolean on) {
         handler.post(() -> {
-            if (activeClient == null || session == null) return;
+            if (activeClient == null || session == null) {
+                Log.w("iDroidCamera", "torch: no camera session, dropped on=" + on);
+                // A camera that is gone cannot light the LED. Release the takeover it left behind
+                // so the next request goes to CameraManager's torch mode instead of being lost
+                // here again.
+                if (activeClient == null) TorchLink.cameraClosed(torch);
+                return;
+            }
             // The socket reader can accept a newer ON/OFF while this setter waits behind
             // onConfigured. Do not replay a request that the newer command already revoked.
             if (!TorchLink.isCurrentCameraRequest(torch, on)) return;
