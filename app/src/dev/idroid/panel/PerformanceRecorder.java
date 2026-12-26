@@ -70,6 +70,8 @@ final class PerformanceRecorder {
         final int cpus;
         RandomAccessFile log;
         long logAt;
+        /** The last line of a read that no newline ended yet: a tick can cut a line in two. */
+        String carry = "";
         int thermalStart;
         final Runnable tick = new Runnable() {
             @Override
@@ -115,8 +117,15 @@ final class PerformanceRecorder {
                 log.seek(logAt);
                 log.readFully(buf);
                 logAt = end;
+                String chunk = carry + new String(buf, "UTF-8");
+                int cut = PerformanceReport.completeLength(chunk);
+                if (cut == 0) {
+                    carry = chunk;   // no line ended yet: the next read completes it
+                    return;
+                }
+                carry = chunk.substring(cut);
                 List<String> lines = new ArrayList<>();
-                Collections.addAll(lines, new String(buf, "UTF-8").split("\n"));
+                Collections.addAll(lines, chunk.substring(0, cut).split("\n"));
                 PerformanceReport.Totals t = PerformanceReport.totals(lines);
                 totals.displaySeconds += t.displaySeconds;
                 totals.frames += t.frames;

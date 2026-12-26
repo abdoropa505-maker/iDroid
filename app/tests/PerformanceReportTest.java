@@ -59,6 +59,13 @@ public class PerformanceReportTest {
         check(PerformanceReport.swap("swaps: 52 frames") == null);
         check(PerformanceReport.display("") == null);
 
+        // A tick can fall in the middle of a line being written: the complete part is read now,
+        // and the rest waits for the next read instead of being dropped with the line.
+        check(PerformanceReport.completeLength("a\nb\nc") == 4);
+        check(PerformanceReport.completeLength("abc") == 0);
+        check(PerformanceReport.completeLength("") == 0);
+        check(PerformanceReport.completeLength("x\n") == 2);
+
         // The sums: frames, the asked/dropped share, and the times weighted by frames.
         List<String> lines = seconds(10, DISPLAY, SWAP);
         lines.add("gpu-host: wire 2, region 512 MiB");   // ignored

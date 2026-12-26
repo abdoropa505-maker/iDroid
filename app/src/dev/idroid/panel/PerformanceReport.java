@@ -160,6 +160,15 @@ final class PerformanceReport {
     }
 
     /** The sums of the seconds in these log lines; lines of any other kind are ignored. */
+    /**
+     * Where a chunk's complete lines end: just past its last newline, or 0 when it holds none
+     * yet. A recording reads the bytes a log grew by, and a tick can fall in the middle of the
+     * line being written, so the rest is carried to the next read rather than dropped.
+     */
+    static int completeLength(String chunk) {
+        return chunk.lastIndexOf('\n') + 1;
+    }
+
     static Totals totals(List<String> lines) {
         Totals t = new Totals();
         for (String line : lines) {
