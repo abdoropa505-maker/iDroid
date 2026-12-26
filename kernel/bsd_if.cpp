@@ -605,25 +605,37 @@ bool notify_slot(size_t i, const uint8_t* message, size_t len) {
 }
 
 namespace {
+// The last message, kept behind a sequence counter rather than a lock: a mutex held across
+// fork would stay held in the child.
 uint8_t g_route_last_message[112 + 24];
-size_t g_route_last_len = 0;
-std::mutex g_route_message_lock;
+std::atomic<uint32_t> g_route_message_seq{0};
+std::atomic<size_t> g_route_last_len{0};
 }  // namespace
 
 static void route_owed_message(const uint8_t* message, size_t len) {
   if (len > sizeof g_route_last_message) return;
-  std::lock_guard<std::mutex> lock(g_route_message_lock);
+  g_route_message_seq.fetch_add(1, std::memory_order_acq_rel);  // odd: a write is in progress
   memcpy(g_route_last_message, message, len);
-  g_route_last_len = len;
+  g_route_last_len.store(len, std::memory_order_relaxed);
+  g_route_message_seq.fetch_add(1, std::memory_order_acq_rel);
 }
 
 // A subscriber that was mid-registration through both passes is owed the change it missed.
 static void route_flush_owed() {
-  std::lock_guard<std::mutex> lock(g_route_message_lock);
-  if (!g_route_last_len) return;
+  uint8_t message[sizeof g_route_last_message];
+  size_t len = 0;
+  for (int tries = 0; tries < 4 && !len; ++tries) {
+    const uint32_t before = g_route_message_seq.load(std::memory_order_acquire);
+    if (before & 1) continue;  // a write is in progress
+    const size_t n = g_route_last_len.load(std::memory_order_relaxed);
+    if (!n) return;
+    memcpy(message, g_route_last_message, n);
+    if (g_route_message_seq.load(std::memory_order_acquire) == before) len = n;
+  }
+  if (!len) return;
   for (size_t i = 0; i < kRouteSockets; ++i) {
     if (!g_route_owe[i].load()) continue;
-    if (notify_slot(i, g_route_last_message, g_route_last_len)) g_route_owe[i] = false;
+    if (notify_slot(i, message, len)) g_route_owe[i] = false;
   }
 }
 
