@@ -89,6 +89,9 @@ final class LocationLink {
         android.content.SharedPreferences prefs = a.getSharedPreferences("panel", Context.MODE_PRIVATE);
         if (prefs.getBoolean(ASKED, false)) return;
         prefs.edit().putBoolean(ASKED, true).apply();
+        // Say what the permission is for before Android's own dialog takes the screen.
+        android.widget.Toast.makeText(a, R.string.location_why,
+                android.widget.Toast.LENGTH_LONG).show();
         a.requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST);
     }

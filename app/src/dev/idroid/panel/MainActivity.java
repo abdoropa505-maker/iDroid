@@ -1739,6 +1739,9 @@ public class MainActivity extends Activity {
                 LocationLink.start(this);
             if (cur == Device.MAC)
                 WifiLink.refresh();
+            if (!LocationLink.granted(this))
+                android.widget.Toast.makeText(this, R.string.location_denied,
+                        android.widget.Toast.LENGTH_LONG).show();
         } else if (request == BluetoothPower.PERMISSION)
             bluetooth.permissionResult(results.length > 0);
         else if (request == BluetoothPairing.PERMISSION)
