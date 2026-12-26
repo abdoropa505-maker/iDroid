@@ -47,6 +47,17 @@ STUBS = {
         }
     """,
     "android.content.pm.PackageManager": "public static final int PERMISSION_GRANTED = 0;",
+    "android.widget.Toast": """
+        public static final int LENGTH_LONG = 1;
+        public static Toast makeText(android.content.Context c, int id, int length) { return new Toast(); }
+        public void show() {}
+    """,
+    "dev.idroid.panel.R": """
+        public static final class string {
+            public static final int location_why = 0;
+            public static final int location_denied = 0;
+        }
+    """,
     "android.location.Location": """
         public long timeNs;
         public boolean hasAcc;
