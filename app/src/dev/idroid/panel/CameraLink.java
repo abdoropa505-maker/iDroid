@@ -1741,7 +1741,7 @@ final class CameraLink implements Closeable {
                         // LED is not lit, the failure is named, and the camera is reopened rather
                         // than left on a session whose preview no longer runs.
                         Log.w("iDroidCamera", "torch: preview request for on=" + on + " failed", e);
-                        TorchLink.cameraTorchFailed(torch);
+                        TorchLink.cameraTorchFailed(torch, on);
                         releaseCamera();  // or the reopening would undo a later request
                         lose();
                         return;

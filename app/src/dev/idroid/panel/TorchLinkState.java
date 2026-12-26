@@ -128,11 +128,13 @@ final class TorchLinkState {
     }
 
     /**
-     * The guest's last request could not be carried out and was reported back as off. Drop it,
-     * so the camera reopening after the failure does not light the LED the guest was just told
-     * is dark.
+     * The guest's request could not be carried out and was reported back as off. Drop it, so the
+     * camera reopening after the failure does not light the LED the guest was just told is dark.
+     * A request the guest sent after this one is newer and stays: only the failed state is
+     * dropped, not whatever replaced it.
      */
-    void cameraRequestDropped() {
+    void cameraRequestFailed(boolean requested) {
+        if (cameraDesiredOn != requested) return;
         cameraDesiredOn = false;
         cameraDesiredFromStandalone = false;
         pendingRestartOn = false;
