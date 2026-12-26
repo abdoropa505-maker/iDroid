@@ -33,6 +33,8 @@ final class VideoEncoderLink {
     static final int MODE_CAMERA_AVC = 8;
     static final int MODE_SCREEN_HEVC = 9;
     static final int MODE_CARPLAY_AVC = 11;
+    /** The rate a camera preset is measured at when the phone's encoder limit is read. */
+    private static final int CAMERA_RATE = 30;
     private static final String TAG = "iDroidEncoder";
     private static final int NV12 = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
     private static final int CARPLAY_FPS = 30;
@@ -80,7 +82,7 @@ final class VideoEncoderLink {
         int rate = screen ? in.readInt() : (carplay ? CARPLAY_FPS : defaultRate);
         int bits = screen ? in.readInt()
                 : (carplay ? AvcProtocol.carPlayBitrate(w, h)
-                           : (int) Math.min(Integer.MAX_VALUE, (long) w * h * (rate > 30 ? 14L : 9L)));
+                           : cameraBitrate(w, h, rate));
         if (rate <= 0 || rate > 240 || bits <= 0) return;
         String mime = screen ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
         MediaCodecInfo[] infos;
@@ -189,6 +191,35 @@ final class VideoEncoderLink {
             Log.w(TAG, "Hardware " + mime + " unavailable", e);
         }
         return false;
+    }
+
+    /** The bitrate the camera link asks for: 9 bits a pixel, 14 above 30 fps. */
+    private static int cameraBitrate(int w, int h, int rate) {
+        return (int) Math.min(Integer.MAX_VALUE, (long) w * h * (rate > 30 ? 14L : 9L));
+    }
+
+    /**
+     * The largest of these video sizes a hardware AVC encoder accepts, measured with the same
+     * choice the recording itself makes. Null when none is accepted or the list cannot be read,
+     * so a phone whose encoder limit cannot be read keeps the presets it advertises today.
+     */
+    static int[] largestCameraSize(int[][] sizes) {
+        MediaCodecInfo[] infos;
+        try {
+            infos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Hardware " + MediaFormat.MIMETYPE_VIDEO_AVC + " unavailable", e);
+            return null;
+        }
+        for (int[] size : sizes) {
+            int bits = cameraBitrate(size[0], size[1], CAMERA_RATE);
+            List<MediaCodecCandidate> candidates = new ArrayList<>(infos.length);
+            for (MediaCodecInfo entry : infos)
+                candidates.add(new MediaCodecCandidate(entry, MediaFormat.MIMETYPE_VIDEO_AVC,
+                        size[0], size[1], CAMERA_RATE, false, false));
+            if (!EncoderSelection.select(candidates, bits).choices.isEmpty()) return size;
+        }
+        return null;
     }
 
     /**
