@@ -63,8 +63,14 @@ final class Gpu {
     private static final String SHIM = "libidroid_vulkan.so";
     /** Beside the root: the driver the last host that took a device had ("system", "turnip", "panvk"). */
     static final String DRIVER = "gpu-driver";
-    /** The floor refusal recorded for a stamp: the system driver refused, the packaged Turnip took it. */
+    /**
+     * The floor refusal: the system build and the host binary it was seen with. An app update
+     * that leaves the host alone keeps it; one that changes the host does not, since the floor
+     * may have moved with it.
+     */
     private static final String TURNIP_FIRST = "gpu-turnip-first";
+    /** The host binary's digest, kept against its length and time so it is computed once. */
+    private static final String HOST_ID = "gpu-host-id";
 
     enum Driver {
         SYSTEM("system", "the device's driver"),
@@ -236,6 +242,7 @@ final class Gpu {
                 prepDone = true;
             }
             boolean timedOut = false;
+            String refused = null;  // the driver whose attempt the runtime's floor refused
             for (Attempt a : order) {
                 // The frames go to this app's window through the relay the package carries for a
                 // host of another user (the development boot's), unless the host connects directly.
@@ -268,6 +275,7 @@ final class Gpu {
                     Probe probe = a.effectiveProbe(policy.device, policy.appsOnly, log, from);
                     Log.i(TAG, "the GPU's host is up (" + a.name() + ", " + probe + ")");
                     remember(c, home, a, policy.driver, !timedOut);
+                    recordFloor(home, c, refused, a.driver.id);
                     if (beforeOptions != null && !prepDone) {
                         beforeOptions.run();
                         prepDone = true;
@@ -293,6 +301,8 @@ final class Gpu {
                 Log.w(TAG, "the GPU's host did not start with " + a.name());
                 // Avoid starting another host while a driver is still stuck.
                 if (!ended) break;
+                if (!timedOut && refused == null && missingCapabilities(log, from))
+                    refused = a.driver.id;
             }
             Log.w(TAG, "GPU host did not start (see " + log + ")");
         } catch (IOException | InterruptedException e) {
@@ -388,8 +398,7 @@ final class Gpu {
                 boolean ended = end(p);
                 if (up) {
                     remember(c, home, a, policy.driver, !timedOut);
-                    if (GpuDriverOrder.recordFloor(refused, a.driver.id))
-                        rememberFloor(home, stamp(c, policy.driver));
+                    recordFloor(home, c, refused, a.driver.id);
                     return a.effectiveProbe(policy.device, policy.appsOnly, log, from);
                 }
                 if (!ended) return Probe.FAILED;
@@ -570,7 +579,8 @@ final class Gpu {
         if (includePanvk(hasDriver(c, Driver.PANVK), hasMaliKbase(), pref))
             available.add(Driver.PANVK);
         boolean preferTurnip = available.contains(Driver.TURNIP)
-                && preferTurnip(home, saved, currentStamp, policy.device, prefersTurnipSoc());
+                && preferTurnip(home, saved, currentStamp, policy.device, prefersTurnipSoc(),
+                        floorKey(home, c));
         return orderDrivers(available, pref, preferTurnip, saved, currentStamp);
     }
 
@@ -618,21 +628,34 @@ final class Gpu {
         return preferTurnip(home, stamp, device, prefersTurnipSoc());
     }
 
+    /** The order as a caller without the host's identity sees it: no floor record to read. */
     static boolean preferTurnip(File home, String stamp, Device device, boolean preferSoc) {
-        List<String> record = home != null ? Kernel.lines(new File(home, DRIVER))
-                : Collections.emptyList();
-        return preferTurnip(home, record, stamp, device, preferSoc);
+        return preferTurnip(home, stamp, device, preferSoc, null);
     }
 
-    static boolean preferTurnip(File home, List<String> record, String stamp, Device device, boolean preferSoc) {
+    static boolean preferTurnip(File home, String stamp, Device device, boolean preferSoc,
+                                String floorKey) {
+        List<String> record = home != null ? Kernel.lines(new File(home, DRIVER))
+                : Collections.emptyList();
+        return preferTurnip(home, record, stamp, device, preferSoc, floorKey);
+    }
+
+    /** The order for a record the caller already holds, with no floor record to read. */
+    static boolean preferTurnip(File home, List<String> record, String stamp, Device device,
+                                boolean preferSoc) {
+        return preferTurnip(home, record, stamp, device, preferSoc, null);
+    }
+
+    static boolean preferTurnip(File home, List<String> record, String stamp, Device device,
+                                boolean preferSoc, String floorKey) {
         boolean stamped = record.size() >= 2 && stamp.equals(record.get(1));
         File log = home != null ? new File(home, "gpu-host.log") : null;
-        // A refusal recorded under this stamp: the previous boot's log cannot carry it, because
-        // the boot that succeeded through Turnip writes no refusal, and the log is cleared on
-        // every start. The record keeps it until the stamp changes.
-        List<String> floor = home != null ? Kernel.lines(new File(home, TURNIP_FIRST))
-                : Collections.emptyList();
-        boolean floorRefused = GpuDriverOrder.floorRefusedBefore(stamp, floor);
+        // A refusal recorded under this system build and host binary. The previous boot's log
+        // cannot carry it: the boot that succeeded through Turnip writes no refusal, and the
+        // log is cleared on every start. The record keeps it until either of them changes.
+        List<String> floor = home != null && floorKey != null
+                ? Kernel.lines(new File(home, TURNIP_FIRST)) : Collections.emptyList();
+        boolean floorRefused = GpuDriverOrder.floorRefusedBefore(floorKey, floor);
         if (GpuDriverOrder.preferBundled(stamped, record.isEmpty() ? "" : record.get(0), preferSoc,
                 floorRefused))
             return true;
@@ -643,12 +666,71 @@ final class Gpu {
                 && says(log, 0, "(rt-device-lost)");
     }
 
-    /** Keeps the floor refusal the probe saw, under the stamp it was seen with. */
-    private static void rememberFloor(File home, String stamp) {
+    /** Keeps the floor refusal a probe saw, under the system build and host binary it saw it with. */
+    private static void recordFloor(File home, Context c, String refused, String took) {
+        if (home == null || !GpuDriverOrder.recordFloor(refused, took)) return;
+        String key = floorKey(home, c);
+        // Without the host's identity there is no key to keep it under: the order stays as it
+        // was before any refusal was recorded.
+        if (key == null) return;
+        List<String> kept = Kernel.lines(new File(home, TURNIP_FIRST));
+        if (!kept.isEmpty() && key.equals(kept.get(0))) return;
         try (FileOutputStream out = new FileOutputStream(new File(home, TURNIP_FIRST))) {
-            out.write((stamp + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.write((key + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             Log.w(TAG, "cannot record the floor refusal in " + home, e);
+        }
+    }
+
+    /**
+     * What a floor refusal is about: the system build and the host binary that judges the floor.
+     * An app update that leaves the host binary alone keeps a refusal recorded under this, and
+     * one that changes it drops the refusal, since the floor may have moved with the binary.
+     * Null when the host cannot be read, which leaves the order as it was.
+     */
+    private static String floorKey(File home, Context c) {
+        String host = hostIdentity(home, c);
+        return host != null ? Build.FINGERPRINT + " " + host : null;
+    }
+
+    /**
+     * The host binary's contents as a digest, kept beside the root against its length and time so
+     * that it is computed once per install rather than once per boot. Null when the file is
+     * missing or cannot be read.
+     */
+    private static String hostIdentity(File home, Context c) {
+        File host = new File(c.getApplicationInfo().nativeLibraryDir, HOST);
+        long length = host.length(), time = host.lastModified();
+        if (length <= 0) return null;
+        File cache = home != null ? new File(home, HOST_ID) : null;
+        List<String> kept = cache != null ? Kernel.lines(cache) : Collections.emptyList();
+        if (kept.size() >= 3 && kept.get(0).equals(Long.toString(length))
+                && kept.get(1).equals(Long.toString(time)))
+            return kept.get(2);
+        String hash = digest(host);
+        if (hash == null) return null;
+        if (cache != null) {
+            try (FileOutputStream out = new FileOutputStream(cache)) {
+                out.write((length + " " + time + " " + hash + "\n").getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                Log.w(TAG, "cannot keep the host binary's digest in " + home, e);
+            }
+        }
+        return hash;
+    }
+
+    /** The SHA-256 of a file, or null when it cannot be read. */
+    private static String digest(File f) {
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) md.update(buf, 0, n);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : md.digest()) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (IOException | java.security.NoSuchAlgorithmException e) {
+            Log.w(TAG, "cannot read " + f, e);
+            return null;
         }
     }
 

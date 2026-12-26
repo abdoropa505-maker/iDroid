@@ -29,13 +29,13 @@ final class GpuDriverOrder {
     }
 
     /**
-     * Whether a recorded floor refusal still applies. It is written with the stamp it was seen
-     * under, so an app update, a system update or another driver mode makes it stale: the floor
-     * may have moved, and the device's own driver is tried again before being passed over.
+     * Whether a recorded floor refusal still applies. It is written with the system build and the
+     * host binary that judges the floor, so a new system build or a new host binary makes it
+     * stale and the device's own driver is tried again before being passed over. An app update
+     * that leaves the host alone keeps it, and that update is the one the record exists for.
      */
-    static boolean floorRefusedBefore(String stamp, java.util.List<String> record) {
-        return stamp != null && record != null && !record.isEmpty()
-                && stamp.equals(record.get(0));
+    static boolean floorRefusedBefore(String key, java.util.List<String> record) {
+        return key != null && record != null && !record.isEmpty() && key.equals(record.get(0));
     }
 
     /**

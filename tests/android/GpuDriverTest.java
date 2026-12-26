@@ -558,13 +558,17 @@ public class GpuDriverTest {
             if (Gpu.preferTurnip(home, "current", Device.PHONE, true)) throw new AssertionError("explicit system overrides soc");
             if (Gpu.preferTurnip(home, "current", Device.MAC)) throw new AssertionError("no log");
             File floor = new File(home, "gpu-turnip-first");
-            Files.write(floor.toPath(), Arrays.asList("updated"));
-            if (!Gpu.preferTurnip(home, "updated", Device.PHONE, false))
+            Files.write(floor.toPath(), Arrays.asList("fp1 host1"));
+            if (!Gpu.preferTurnip(home, "updated", Device.PHONE, false, "fp1 host1"))
                 throw new AssertionError("a recorded floor refusal did not put the packaged driver first");
-            if (Gpu.preferTurnip(home, "current", Device.PHONE, false))
+            if (Gpu.preferTurnip(home, "current", Device.PHONE, false, "fp1 host1"))
                 throw new AssertionError("a floor refusal overrode the record of the system driver");
-            if (Gpu.preferTurnip(home, "later", Device.PHONE, false))
-                throw new AssertionError("a floor refusal outlived the stamp it was recorded under");
+            if (Gpu.preferTurnip(home, "updated", Device.PHONE, false, "fp1 host2"))
+                throw new AssertionError("a floor refusal outlived the host binary it was recorded with");
+            if (Gpu.preferTurnip(home, "updated", Device.PHONE, false, "fp2 host1"))
+                throw new AssertionError("a floor refusal outlived the system build it was recorded with");
+            if (Gpu.preferTurnip(home, "updated", Device.PHONE, false, null))
+                throw new AssertionError("a floor refusal applied without the host's identity");
             Files.deleteIfExists(floor.toPath());
             Files.write(log.toPath(), Arrays.asList("reims-vgpu: device lost (rt-device-lost)"));
             if (!Gpu.preferTurnip(home, "current", Device.MAC)) throw new AssertionError("lost GPU");

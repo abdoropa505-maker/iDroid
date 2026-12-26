@@ -10,10 +10,29 @@ public final class GpuDriverOrderTest {
                     + " soc=" + socPrefers + " refused=" + floorRefused + " gave " + got);
     }
 
-    private static void floor(String stamp, java.util.List<String> record, boolean want, String what) {
-        boolean got = GpuDriverOrder.floorRefusedBefore(stamp, record);
-        if (got != want) throw new AssertionError(what + ": stamp=" + stamp + " record=" + record
+    private static void floor(String key, java.util.List<String> record, boolean want, String what) {
+        boolean got = GpuDriverOrder.floorRefusedBefore(key, record);
+        if (got != want) throw new AssertionError(what + ": key=" + key + " record=" + record
                 + " gave " + got);
+    }
+
+    /** The order one boot sees: the winner record as the last boot wrote it, and the floor record. */
+    private static boolean order(String stamp, String winner, String winnerStamp, String floorKey,
+                                 String floorRecord) {
+        java.util.List<String> rec = winner == null ? java.util.Collections.emptyList()
+                : java.util.Arrays.asList(winner, winnerStamp);
+        java.util.List<String> fl = floorRecord == null ? java.util.Collections.emptyList()
+                : java.util.Collections.singletonList(floorRecord);
+        boolean stamped = rec.size() >= 2 && stamp.equals(rec.get(1));
+        return GpuDriverOrder.preferBundled(stamped, winner == null ? "" : winner, false,
+                GpuDriverOrder.floorRefusedBefore(floorKey, fl));
+    }
+
+    private static void boot(boolean want, String stamp, String winner, String winnerStamp,
+                             String floorKey, String floorRecord, String what) {
+        boolean got = order(stamp, winner, winnerStamp, floorKey, floorRecord);
+        if (got != want) throw new AssertionError(what + ": stamp=" + stamp + " winner=" + winner
+                + "@" + winnerStamp + " key=" + floorKey + " record=" + floorRecord + " gave " + got);
     }
 
     private static void record(String refused, String took, boolean want, String what) {
@@ -39,12 +58,12 @@ public final class GpuDriverOrderTest {
         expect(true, false, "", false, true, "a recorded floor refusal");
         expect(false, true, "system", false, true, "a floor refusal with the system driver's record");
 
-        // The record only speaks for the stamp it was written under: a first install has none,
-        // and an app update, a system update or another driver mode makes it stale.
-        floor("1 finger auto", java.util.Arrays.asList("1 finger auto"), true, "its own stamp");
-        floor("2 finger auto", java.util.Arrays.asList("1 finger auto"), false, "a new stamp");
-        floor("1 finger auto", java.util.Collections.emptyList(), false, "no record at all");
-        floor("1 finger auto", null, false, "no file");
+        // The record speaks for the system build and host binary it was written under.
+        floor("fp1 host1", java.util.Arrays.asList("fp1 host1"), true, "its own key");
+        floor("fp1 host2", java.util.Arrays.asList("fp1 host1"), false, "a new host binary");
+        floor("fp2 host1", java.util.Arrays.asList("fp1 host1"), false, "a new system build");
+        floor("fp1 host1", java.util.Collections.emptyList(), false, "no record at all");
+        floor("fp1 host1", null, false, "no file");
 
         // What a probe records: the floor refused the device's own driver, and Turnip took the
         // device after it. A Turnip tried first proves nothing about the system driver.
@@ -53,6 +72,23 @@ public final class GpuDriverOrderTest {
         record("turnip", "turnip", false, "Turnip was tried first");
         record("system", "system", false, "the system driver took the device");
         record("system", "panvk", false, "PanVK took the device");
+
+        // The sequence a phone without a working system driver goes through, with the records the
+        // app writes: the probe refuses the system driver and Turnip takes the device, later boots
+        // remember Turnip, an app update that leaves the host binary alone still puts Turnip first
+        // (which is the attempt the record saves), and a new host binary or a new system build
+        // drops the refusal so the device's own driver is tried again.
+        record("system", "turnip", true, "the probe's evidence");
+        String host1 = "fp1 host1", host2 = "fp1 host2", system2 = "fp2 host1";
+        boot(false, "stamp1", null, null, host1, null, "a first install with no refusal");
+        boot(true, "stamp1", "turnip", "stamp1", host1, host1, "the boot that remembered Turnip");
+        boot(true, "stamp1", "turnip", "stamp1", host1, host1, "a later boot of the same install");
+        boot(true, "stamp2", "turnip", "stamp1", host1, host1,
+                "an app update that leaves the host binary alone");
+        boot(false, "stamp2", "turnip", "stamp1", host2, host1,
+                "an app update that changes the host binary");
+        boot(false, "stamp2", "turnip", "stamp1", system2, host1, "a system update");
+        boot(false, "stamp2", "turnip", "stamp1", null, host1, "no host identity to read");
 
         System.out.println("GpuDriverOrderTest passed");
     }
