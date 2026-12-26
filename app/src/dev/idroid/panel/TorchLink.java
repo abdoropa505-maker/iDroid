@@ -163,6 +163,24 @@ final class TorchLink {
         t.publishStatus();
     }
 
+    /**
+     * A guest torch request the camera could not carry out. The guest is told the LED is off,
+     * and the request is dropped so the reopening camera does not light it again behind a
+     * status that says otherwise.
+     */
+    static void cameraTorchFailed(CameraTorch torch) {
+        TorchLink t;
+        synchronized (TorchLink.class) {
+            t = instance;
+        }
+        if (t == null) return;
+        synchronized (t.lock) {
+            if (t.cameraTorch != torch) return;
+            t.state.cameraRequestDropped();
+        }
+        t.publishStatus();
+    }
+
     static void cameraClosed(CameraTorch torch) {
         TorchLink t;
         synchronized (TorchLink.class) {

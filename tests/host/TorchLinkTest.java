@@ -289,6 +289,29 @@ public final class TorchLinkTest {
         check(!s.beginCameraTakeover(), "external standalone torch cycle clears pending restart ON");
     }
 
+    // A guest ON that the camera cannot carry out is reported as off, and the request is
+    // dropped: the camera reopening after the failure must not relight it.
+    private static void testFailedCameraRequestDoesNotRelightOnReopen() {
+        TorchLinkState s = newFlashState(5);
+        check(!s.beginCameraTakeover(), "initial session starts dark");
+        s.onTorchModeUnavailable();
+        startPreview(s, false);
+
+        s.onCameraTorchRequested(true);
+        s.cameraRequestDropped();
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "failed ON is reported as off");
+        check(!s.endCamera(), "close after the failed request needs no standalone OFF");
+        check(!s.beginCameraTakeover(), "the reopen does not restore the failed ON");
+        startPreview(s, false);
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "reopened session is dark");
+
+        // A fresh ON after the failure is still honoured.
+        s.onCameraTorchRequested(true);
+        check(s.isCurrentCameraRequest(true), "a fresh ON after the failure is honoured");
+        startPreview(s, true);
+        check((statusFlags(s) & TorchLinkState.FLAG_ON) != 0, "the fresh ON lights the session");
+    }
+
     // Delayed OFF from an earlier local OFF arrives BEFORE the new ON's barrier,
     // and the new ON's callback arrives AFTER the barrier: ownership and published ON status
     // must both survive without emitting a stale OFF.
@@ -568,6 +591,7 @@ public final class TorchLinkTest {
         testExternalOffBeforeFirstPreview();
         testQueuedRequestsAfterConfiguration();
         testTorchOnDuringCameraCloseCarriesIntoReplacement();
+        testFailedCameraRequestDoesNotRelightOnReopen();
         testDelayedOffBeforeBarrierAndOnAfter();
         testDelayedOffAfterBarrierAndOnAfter();
         testRapidSuccessiveToggles();

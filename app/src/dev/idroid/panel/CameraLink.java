@@ -125,7 +125,8 @@ final class CameraLink implements Closeable {
     /** Timed retries, and hardware errors, since the last frame or resume. */
     private volatile int retries, errors;
     private static final int LIMIT = 5;
-    /** Whether the give-up after the last retry was already shown and logged. */
+    /** Whether this loss was already shown and logged. Cleared when a frame proves the camera
+     *  works again, so a later loss still gets its own notice. */
     private boolean lostReported;
     private final Runnable retry = this::recover;
     private final TorchLink.CameraTorch torch = this::setTorch;
@@ -425,7 +426,8 @@ final class CameraLink implements Closeable {
         if (closed || paused || current != client || !granted()) return;
         releaseCamera();
         lost = false;
-        lostReported = false;
+        // lostReported stays set until a frame proves the camera works again: an open that
+        // fails again must not show the give-up notice a second time.
         handler.removeCallbacks(retry);
         final int opened = generation;
         activeClient = client;
@@ -1275,6 +1277,7 @@ final class CameraLink implements Closeable {
                 long ts;
                 try (Image image = next) {
                     retries = errors = 0;
+                    lostReported = false;
                     ts = image.getTimestamp();
                     ByteBuffer buf = image.getPlanes()[0].getBuffer();
                     jpeg = new byte[buf.remaining()];
@@ -1415,6 +1418,7 @@ final class CameraLink implements Closeable {
             private void send(ImageReader source, Image next) {
                 try (Image image = next) {
                     retries = errors = 0;
+                    lostReported = false;
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
@@ -1737,7 +1741,7 @@ final class CameraLink implements Closeable {
                         // LED is not lit, the failure is named, and the camera is reopened rather
                         // than left on a session whose preview no longer runs.
                         Log.w("iDroidCamera", "torch: preview request for on=" + on + " failed", e);
-                        TorchLink.cameraTorchSet(torch, false);
+                        TorchLink.cameraTorchFailed(torch);
                         releaseCamera();  // or the reopening would undo a later request
                         lose();
                         return;
@@ -1755,19 +1759,32 @@ final class CameraLink implements Closeable {
         handler.removeCallbacks(retry);
         if (retries < LIMIT) {
             handler.postDelayed(retry, 500L << retries++);
-        } else if (!lostReported) {
+        } else {
             // The last retry is spent: say so once instead of leaving a black preview with no
             // reason anywhere.
-            lostReported = true;
-            Log.w("iDroidCamera", "camera: still unavailable after " + retries + " attempts");
-            android.widget.Toast.makeText(activity, R.string.camera_lost,
-                    android.widget.Toast.LENGTH_LONG).show();
+            reportLost("camera: still unavailable after " + retries + " attempts");
         }
+    }
+
+    /** Say once per loss, and once only, why there is no picture. Camera handler only. */
+    private void reportLost(String why) {
+        if (lostReported) return;
+        lostReported = true;
+        Log.w("iDroidCamera", why);
+        android.widget.Toast.makeText(activity, R.string.camera_lost,
+                android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void recover() {
         Client client = current;
-        if (lost && !paused && !closed && client != null && errors < LIMIT) open(client);
+        if (!lost || paused || closed || client == null) return;
+        if (errors < LIMIT) {
+            open(client);
+            return;
+        }
+        // Android kept failing the device: there is nothing left to retry, so say that too
+        // instead of leaving the preview black with the last retry silently spent.
+        reportLost("camera: " + errors + " hardware errors, no more attempts");
     }
 
     private void releaseCameraIf(Client owner) {
@@ -1839,6 +1856,7 @@ final class CameraLink implements Closeable {
         paused = false;
         lost = false;
         retries = errors = 0;
+        lostReported = false;
         Client client = current;
         Log.i("iDroidCamera", "resumed, " + (client != null ? "iOS connected" : "no stream"));
         if (client != null) startWhenAllowed(client);

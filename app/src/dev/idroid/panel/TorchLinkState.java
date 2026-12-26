@@ -127,6 +127,18 @@ final class TorchLinkState {
         return cameraReady && cameraDesiredOn == wantOn;
     }
 
+    /**
+     * The guest's last request could not be carried out and was reported back as off. Drop it,
+     * so the camera reopening after the failure does not light the LED the guest was just told
+     * is dark.
+     */
+    void cameraRequestDropped() {
+        cameraDesiredOn = false;
+        cameraDesiredFromStandalone = false;
+        pendingRestartOn = false;
+        cameraOn = false;
+    }
+
     private void revokeInheritedCameraTorch() {
         if (!cameraProvisional || !cameraDesiredFromStandalone) return;
         cameraDesiredOn = false;
