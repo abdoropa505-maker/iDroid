@@ -174,7 +174,7 @@ final class CameraLink implements Closeable {
     private final Runnable previewFlashTimeout = this::recoverPreviewFlash;
     private static final long PREVIEW_FLASH_TIMEOUT_MS = 3000;
     /** The video sizes a phone may be asked to record at, largest first. */
-    private static final int[][] VIDEO_SIZES = {{3840, 2160}, {1920, 1080}, {640, 480}};
+    private static final int[][] VIDEO_SIZES = {{3840, 2160}, {1920, 1080}, {1280, 720}, {640, 480}};
 
     /** The name the guest's ultrawide lens has in the capabilities and the D27 profile. */
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";

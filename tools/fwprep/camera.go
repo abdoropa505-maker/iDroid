@@ -250,7 +250,7 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 			} else {
 				// Keep the physical stream across resolution changes, but give
 				// each explicit preset its own output geometry (#2658, #3452).
-				for _, size := range [][2]int{{640, 480}, {1920, 1080}, {3840, 2160}} {
+				for _, size := range [][2]int{{640, 480}, {1280, 720}, {1920, 1080}, {3840, 2160}} {
 					w, h := size[0], size[1]
 					key := fmt.Sprintf("%dx%d", w, h)
 					if !strings.HasSuffix(p, key) || lens.Width < w || lens.Height < h {

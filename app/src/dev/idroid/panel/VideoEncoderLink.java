@@ -96,9 +96,14 @@ final class VideoEncoderLink {
         // in what order, is EncoderSelection's, so a phone's reported list can be run through
         // that same choice without the phone. An empty plan is the one case that used to end
         // here in silence, and it now says why.
+        // Only the encoders this link could use answer the choice: a software codec or another
+        // mime in the list would be described as a reason the encoder is missing, which is not
+        // what the phone is short of.
         List<MediaCodecCandidate> candidates = new ArrayList<>(infos.length);
         for (MediaCodecInfo entry : infos)
-            candidates.add(new MediaCodecCandidate(entry, mime, w, h, rate, screen, carplay));
+            if (entry.isEncoder() && !entry.isAlias() && entry.isHardwareAccelerated()
+                    && !entry.isSoftwareOnly() && Arrays.asList(entry.getSupportedTypes()).contains(mime))
+                candidates.add(new MediaCodecCandidate(entry, mime, w, h, rate, screen, carplay));
         EncoderSelection.Plan plan = EncoderSelection.select(candidates, bits);
         if (plan.choices.isEmpty()) {
             Log.w(TAG, "No " + mime + " encoder for " + w + "x" + h + " @" + rate + "fps "
@@ -204,6 +209,9 @@ final class VideoEncoderLink {
      * so a phone whose encoder limit cannot be read keeps the presets it advertises today.
      */
     static int[] largestCameraSize(int[][] sizes) {
+        // The probe reads isHardwareAccelerated() and isSoftwareOnly(), which are API 29. Below
+        // that the answer is unknown, and the presets stay what the profile advertises today.
+        if (Build.VERSION.SDK_INT < 29) return null;
         MediaCodecInfo[] infos;
         try {
             infos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
