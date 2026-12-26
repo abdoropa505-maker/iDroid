@@ -557,12 +557,15 @@ public class GpuDriverTest {
             Files.write(driver.toPath(), Arrays.asList("system", "current"));
             if (Gpu.preferTurnip(home, "current", Device.PHONE, true)) throw new AssertionError("explicit system overrides soc");
             if (Gpu.preferTurnip(home, "current", Device.MAC)) throw new AssertionError("no log");
-            Files.write(log.toPath(), Arrays.asList(
-                    "the device is below the runtime's floor: it lacks VkPhysicalDeviceFeatures.shaderInt64"));
+            File floor = new File(home, "gpu-turnip-first");
+            Files.write(floor.toPath(), Arrays.asList("updated"));
             if (!Gpu.preferTurnip(home, "updated", Device.PHONE, false))
-                throw new AssertionError("a floor refusal did not put the packaged driver first");
+                throw new AssertionError("a recorded floor refusal did not put the packaged driver first");
             if (Gpu.preferTurnip(home, "current", Device.PHONE, false))
                 throw new AssertionError("a floor refusal overrode the record of the system driver");
+            if (Gpu.preferTurnip(home, "later", Device.PHONE, false))
+                throw new AssertionError("a floor refusal outlived the stamp it was recorded under");
+            Files.deleteIfExists(floor.toPath());
             Files.write(log.toPath(), Arrays.asList("reims-vgpu: device lost (rt-device-lost)"));
             if (!Gpu.preferTurnip(home, "current", Device.MAC)) throw new AssertionError("lost GPU");
             if (Gpu.preferTurnip(home, "new", Device.MAC)) throw new AssertionError("update");

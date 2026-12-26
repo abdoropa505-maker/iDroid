@@ -15,16 +15,36 @@ final class GpuDriverOrder {
      * a new stamp (an app update, a system update or another driver mode), so that a working
      * system driver is not passed over. Two things put the packaged driver ahead of it: the SoC
      * the package prefers Turnip on, and the driver that last took the device. The third is a
-     * driver the runtime's floor refused on the previous boot: it cannot take this device, and
-     * the boot after a new stamp would spend its first attempt on the same refusal, which is the
-     * one attempt a phone without a working system driver cannot spare.
+     * floor refusal recorded for this stamp: the device's own driver could not take this device
+     * on an earlier boot, and the boot after an update would spend its first attempt on the same
+     * refusal, which is the one attempt a phone without a working system driver cannot spare.
      */
     static boolean preferBundled(boolean stamped, String recorded, boolean socPrefers,
-                                 boolean floorRefused) {
+                                 boolean floorRecorded) {
         if (socPrefers && !stamped) return true;
         if (stamped && TURNIP.equals(recorded)) return true;
-        // A refusal is about the device and its driver, not about the stamp: it still holds
-        // after an update, which is when the order would otherwise go back to the system driver.
-        return floorRefused && !stamped;
+        // A refusal is about the device and its driver, not about a winner: it still holds after
+        // an update, which is when the order would otherwise go back to the system driver.
+        return floorRecorded && !stamped;
+    }
+
+    /**
+     * Whether a recorded floor refusal still applies. It is written with the stamp it was seen
+     * under, so an app update, a system update or another driver mode makes it stale: the floor
+     * may have moved, and the device's own driver is tried again before being passed over.
+     */
+    static boolean floorRefusedBefore(String stamp, java.util.List<String> record) {
+        return stamp != null && record != null && !record.isEmpty()
+                && stamp.equals(record.get(0));
+    }
+
+    /**
+     * Whether a probe is the evidence worth recording: the runtime's floor refused the device's
+     * own driver, and the packaged Turnip took the device after it. A Turnip that was tried
+     * first proves nothing about the system driver, and PanVK taking the device is a different
+     * reason to prefer it.
+     */
+    static boolean recordFloor(String firstRefused, String took) {
+        return "system".equals(firstRefused) && TURNIP.equals(took);
     }
 }

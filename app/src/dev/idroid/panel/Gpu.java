@@ -63,6 +63,8 @@ final class Gpu {
     private static final String SHIM = "libidroid_vulkan.so";
     /** Beside the root: the driver the last host that took a device had ("system", "turnip", "panvk"). */
     static final String DRIVER = "gpu-driver";
+    /** The floor refusal recorded for a stamp: the system driver refused, the packaged Turnip took it. */
+    private static final String TURNIP_FIRST = "gpu-turnip-first";
 
     enum Driver {
         SYSTEM("system", "the device's driver"),
@@ -374,6 +376,7 @@ final class Gpu {
         boolean allRefused = !order.isEmpty();
         try {
             boolean timedOut = false;
+            String refused = null;  // the driver whose attempt the runtime's floor refused
             for (Attempt a : order) {
                 List<String> cmd = a.command(libs, host, policy.turnip);
                 String socket = newSocket(true);
@@ -385,10 +388,14 @@ final class Gpu {
                 boolean ended = end(p);
                 if (up) {
                     remember(c, home, a, policy.driver, !timedOut);
+                    if (GpuDriverOrder.recordFloor(refused, a.driver.id))
+                        rememberFloor(home, stamp(c, policy.driver));
                     return a.effectiveProbe(policy.device, policy.appsOnly, log, from);
                 }
                 if (!ended) return Probe.FAILED;
-                if (timedOut || !missingCapabilities(log, from)) allRefused = false;
+                boolean floor = !timedOut && missingCapabilities(log, from);
+                if (!floor) allRefused = false;
+                else if (refused == null) refused = a.driver.id;
             }
             Log.w(TAG, "GPU check failed (see " + log + ")");
         } catch (IOException | InterruptedException e) {
@@ -620,10 +627,12 @@ final class Gpu {
     static boolean preferTurnip(File home, List<String> record, String stamp, Device device, boolean preferSoc) {
         boolean stamped = record.size() >= 2 && stamp.equals(record.get(1));
         File log = home != null ? new File(home, "gpu-host.log") : null;
-        // The caller reads this before clearing it, so it is the previous boot's: a driver the
-        // floor refused there cannot take this device, and the boot after a new stamp would
-        // spend its first attempt on the same refusal.
-        boolean floorRefused = log != null && missingCapabilities(log, 0);
+        // A refusal recorded under this stamp: the previous boot's log cannot carry it, because
+        // the boot that succeeded through Turnip writes no refusal, and the log is cleared on
+        // every start. The record keeps it until the stamp changes.
+        List<String> floor = home != null ? Kernel.lines(new File(home, TURNIP_FIRST))
+                : Collections.emptyList();
+        boolean floorRefused = GpuDriverOrder.floorRefusedBefore(stamp, floor);
         if (GpuDriverOrder.preferBundled(stamped, record.isEmpty() ? "" : record.get(0), preferSoc,
                 floorRefused))
             return true;
@@ -632,6 +641,15 @@ final class Gpu {
         return log != null && device == Device.MAC
                 && stamped && "system".equals(record.get(0))
                 && says(log, 0, "(rt-device-lost)");
+    }
+
+    /** Keeps the floor refusal the probe saw, under the stamp it was seen with. */
+    private static void rememberFloor(File home, String stamp) {
+        try (FileOutputStream out = new FileOutputStream(new File(home, TURNIP_FIRST))) {
+            out.write((stamp + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "cannot record the floor refusal in " + home, e);
+        }
     }
 
     static boolean carriesTurnip(Context c) {
