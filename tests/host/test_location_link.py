@@ -62,6 +62,7 @@ STUBS = {
     """,
     "android.content.DialogInterface": """
         public interface OnClickListener { void onClick(Object dialog, int which); }
+        public interface OnCancelListener { void onCancel(Object dialog); }
     """,
     "dev.idroid.panel.Dialogs": """
         public static Builder builder(android.content.Context c) { return new Builder(); }
@@ -70,6 +71,7 @@ STUBS = {
             public Builder setMessage(int id) { return this; }
             public Builder setPositiveButton(int id, android.content.DialogInterface.OnClickListener l) { return this; }
             public Builder setNegativeButton(int id, android.content.DialogInterface.OnClickListener l) { return this; }
+            public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l) { return this; }
             public void show() {}
         }
     """,
