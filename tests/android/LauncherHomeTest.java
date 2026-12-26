@@ -11,9 +11,9 @@ import org.w3c.dom.NodeList;
 
 /**
  * Home mode without a device: the decisions (LauncherHome) and the manifest that carries them.
- * The alias is the half that no test on a phone is needed for: it either answers Home with the
- * panel behind it, disabled until the setting turns it on, or Android never offers iDroid as a
- * Home app at all.
+ * The Home activity is the half that no test on a phone is needed for: it either answers Home
+ * by bringing the panel forward, disabled until the setting turns it on, or Android never
+ * offers iDroid as a Home app at all.
  */
 public final class LauncherHomeTest {
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
@@ -26,7 +26,7 @@ public final class LauncherHomeTest {
         manifest();
     }
 
-    /** A Home start is the alias's filter: MAIN with HOME, and nothing else. */
+    /** A Home start is the Home activity's filter: MAIN with HOME, and nothing else. */
     private static void starts() {
         if (!LauncherHome.isHomeStart(LauncherHome.ACTION_MAIN, true))
             throw new AssertionError("Home");
@@ -38,53 +38,60 @@ public final class LauncherHomeTest {
             throw new AssertionError("no action");
     }
 
-    /** The alias follows the setting, and is never enabled without it. */
+    /** The Home activity follows the setting, and is never enabled without it. */
     private static void setting() {
-        if (!LauncherHome.aliasEnabled(true, true))
-            throw new AssertionError("the setting on enables the alias");
-        if (LauncherHome.aliasEnabled(false, true) || LauncherHome.aliasEnabled(true, false)
-                || LauncherHome.aliasEnabled(false, false))
-            throw new AssertionError("the alias without the setting");
+        if (!LauncherHome.homeEnabled(true, true))
+            throw new AssertionError("the setting on enables the Home activity");
+        if (LauncherHome.homeEnabled(false, true) || LauncherHome.homeEnabled(true, false)
+                || LauncherHome.homeEnabled(false, false))
+            throw new AssertionError("the Home activity without the setting");
     }
 
     /**
-     * The picker is shown whenever a start withdraws the alias from a phone that was using it as
+     * The picker is shown whenever a start withdraws the Home activity from a phone that used it as
      * Home, not only when the start itself came from Home.
      */
     private static void picker() {
         if (!LauncherHome.pickerOnStart(false, true, false))
             throw new AssertionError("a Home start with the setting off");
         if (!LauncherHome.pickerOnStart(false, false, true))
-            throw new AssertionError("the alias withdrawn while iDroid is Home");
+            throw new AssertionError("the Home activity withdrawn while iDroid is Home");
         if (LauncherHome.pickerOnStart(false, false, false))
             throw new AssertionError("an ordinary start with no Home to withdraw");
         if (LauncherHome.pickerOnStart(true, true, true) || LauncherHome.pickerOnStart(true, false, true))
-            throw new AssertionError("the picker while the alias stays");
+            throw new AssertionError("the picker while the Home activity stays");
     }
 
-    /** The alias LauncherMode enables is the one the manifest declares, and only a Home app. */
+    /**
+     * The Home activity LauncherMode enables is the one the manifest declares: disabled as
+     * installed, exported, drawing nothing, and offering only a Home filter, so that the panel
+     * never becomes the activity Android keeps in its home task.
+     */
     private static void manifest() throws Exception {
         Element root = document().getDocumentElement();
         String pkg = root.getAttribute("package");
-        Element alias = null;
-        NodeList aliases = root.getElementsByTagName("activity-alias");
-        for (int i = 0; i < aliases.getLength(); i++) {
-            Element candidate = (Element) aliases.item(i);
-            if (LauncherHome.ALIAS.equals(qualified(pkg, attribute(candidate, "name")))) alias = candidate;
+        Element home = null;
+        NodeList activities = root.getElementsByTagName("activity");
+        for (int i = 0; i < activities.getLength(); i++) {
+            Element candidate = (Element) activities.item(i);
+            if (LauncherHome.HOME.equals(qualified(pkg, attribute(candidate, "name")))) home = candidate;
         }
-        if (alias == null)
-            throw new AssertionError("AndroidManifest.xml declares no " + LauncherHome.ALIAS
+        if (home == null)
+            throw new AssertionError("AndroidManifest.xml declares no " + LauncherHome.HOME
                     + ", which LauncherMode enables");
-        if (!"dev.idroid.panel.MainActivity".equals(qualified(pkg, attribute(alias, "targetActivity"))))
-            throw new AssertionError("the alias targets " + attribute(alias, "targetActivity")
-                    + ", not the panel's activity");
-        if (!"false".equals(attribute(alias, "enabled")))
-            throw new AssertionError("the alias is enabled as installed: installing the app would"
-                    + " offer a Home app without the setting");
-        if (!"true".equals(attribute(alias, "exported")))
-            throw new AssertionError("the alias is not exported: Android could not start it for Home");
-        boolean main = false, home = false, dflt = false;
-        for (Node filter = alias.getFirstChild(); filter != null; filter = filter.getNextSibling()) {
+        if (!"dev.idroid.panel.HomeActivity".equals(qualified(pkg, attribute(home, "name"))))
+            throw new AssertionError("the Home component is " + attribute(home, "name")
+                    + ", not the activity that brings the panel forward");
+        if (!"false".equals(attribute(home, "enabled")))
+            throw new AssertionError("the Home activity is enabled as installed: installing the"
+                    + " app would offer a Home app without the setting");
+        if (!"true".equals(attribute(home, "exported")))
+            throw new AssertionError("the Home activity is not exported: Android could not start it");
+        if (!"@android:style/Theme.NoDisplay".equals(attribute(home, "theme")))
+            throw new AssertionError("the Home activity draws (" + attribute(home, "theme")
+                    + "), and a start that only brings the panel forward has nothing to draw");
+        boolean main = false, homeCategory = false, dflt = false, launcher = false;
+        for (Node filter = home.getFirstChild(); filter != null; filter = filter.getNextSibling()) {
             if (!(filter instanceof Element) || !"intent-filter".equals(((Element) filter).getTagName()))
                 continue;
             for (Node n = filter.getFirstChild(); n != null; n = n.getNextSibling()) {
@@ -93,14 +100,19 @@ public final class LauncherHomeTest {
                 if ("action".equals(e.getTagName()) && LauncherHome.ACTION_MAIN.equals(attribute(e, "name")))
                     main = true;
                 else if ("category".equals(e.getTagName())
-                        && LauncherHome.CATEGORY_HOME.equals(attribute(e, "name"))) home = true;
+                        && LauncherHome.CATEGORY_HOME.equals(attribute(e, "name"))) homeCategory = true;
                 else if ("category".equals(e.getTagName()) && DEFAULT.equals(attribute(e, "name")))
                     dflt = true;
+                else if ("category".equals(e.getTagName())
+                        && "android.intent.category.LAUNCHER".equals(attribute(e, "name"))) launcher = true;
             }
         }
-        if (!main || !home || !dflt)
-            throw new AssertionError("the alias's filter is not a Home filter: MAIN " + main
-                    + ", HOME " + home + ", DEFAULT " + dflt);
+        if (!main || !homeCategory || !dflt)
+            throw new AssertionError("the Home activity's filter is not a Home filter: MAIN " + main
+                    + ", HOME " + homeCategory + ", DEFAULT " + dflt);
+        if (launcher)
+            throw new AssertionError("the Home activity also answers the app's icon, so Android"
+                    + " would start it as an ordinary task as well as Home");
     }
 
     private static org.w3c.dom.Document document() throws Exception {

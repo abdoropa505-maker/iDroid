@@ -14,12 +14,13 @@ import android.widget.Toast;
 
 /**
  * Home (launcher) mode: Android can be told that iDroid is its Home app, so that Home returns to
- * the iOS running here instead of another launcher. The manifest declares the alias disabled;
- * this class keeps it in step with the setting (Settings → Navigation and input) and opens
- * Android's own home-app picker, which is where iDroid is chosen and the way back out.
+ * the iOS running here instead of another launcher. The manifest declares the Home activity
+ * (HomeActivity, which brings the panel forward) disabled; this class keeps it in step with the
+ * setting (Settings → Navigation and input) and opens Android's own home-app picker, which is
+ * where iDroid is chosen and the way back out.
  *
- * Nothing here makes iDroid Home by itself: the alias only offers it, and the user picks in
- * Android's picker. The running notification carries the same picker as an action, so that the
+ * Nothing here makes iDroid Home by itself: the Home activity only offers it, and the user
+ * picks in Android's picker. The running notification carries the same picker as an action, so that the
  * way out is reachable while iOS is on the screen, and Android's Settings reach it if iDroid is
  * gone altogether.
  */
@@ -32,8 +33,8 @@ final class LauncherMode {
     private LauncherMode() {
     }
 
-    private static ComponentName alias(Context c) {
-        return new ComponentName(c.getPackageName(), LauncherHome.ALIAS);
+    private static ComponentName home(Context c) {
+        return new ComponentName(c.getPackageName(), LauncherHome.HOME);
     }
 
     /**
@@ -51,30 +52,30 @@ final class LauncherMode {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF, false);
     }
 
-    /** Whether the alias belongs enabled now: the setting, where it applies. */
+    /** Whether the Home activity belongs enabled now: the setting, where it applies. */
     static boolean enabled(Context c) {
-        return LauncherHome.aliasEnabled(wanted(c), applies(c));
+        return LauncherHome.homeEnabled(wanted(c), applies(c));
     }
 
-    /** Turns the setting on or off, and the alias with it. */
+    /** Turns the setting on or off, and the Home activity with it. */
     static void set(Context c, boolean on) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF, on).apply();
-        setAlias(c, LauncherHome.aliasEnabled(on, applies(c)));
+        setHome(c, LauncherHome.homeEnabled(on, applies(c)));
     }
 
     /**
-     * A start of the panel, which may be Android asking for its Home screen. The alias follows
-     * the setting on every start, including a system switched away from the phone, which takes
-     * it away here; where it answered for a setting that is off, it is taken away and the picker
-     * shown, rather than leave the phone on an app that no longer wants to be Home.
+     * A start of the panel, which may be Android asking for its Home screen. The Home activity
+     * follows the setting on every start, including a system switched away from the phone, which
+     * takes it away here; where it answered for a setting that is off, it is taken away and the
+     * picker shown, rather than leave the phone on an app that no longer wants to be Home.
      */
     static void started(Activity a, Intent intent) {
         if (WatchActivity.companion) return;  // the watch's process has no Home of its own
         boolean on = enabled(a);
-        // Read before the alias goes: withdrawing it while iDroid is Home leaves the phone
+        // Read before the Home activity goes: withdrawing it while iDroid is Home leaves the phone
         // without a Home app, and the user has to be shown Android's picker.
         boolean wasHome = !on && isHome(a);
-        setAlias(a, on);
+        setHome(a, on);
         boolean home = intent != null && LauncherHome.isHomeStart(intent.getAction(),
                 intent.hasCategory(LauncherHome.CATEGORY_HOME));
         if (LauncherHome.pickerOnStart(on, home, wasHome)) picker(a);
@@ -82,7 +83,7 @@ final class LauncherMode {
 
     /**
      * The same for a change made inside the app that takes the setting's ground away, where no
-     * start of the panel follows: the installed system deleted. The alias needs that system
+     * start of the panel follows: the installed system deleted. The Home activity needs that system
      * (applies), so it may not outlive it and wait for the next start to go; a phone left
      * without a Home app is shown Android's picker here, as on a start.
      */
@@ -90,14 +91,14 @@ final class LauncherMode {
         if (WatchActivity.companion) return;
         boolean on = enabled(a);
         boolean wasHome = !on && isHome(a);
-        setAlias(a, on);
+        setHome(a, on);
         if (LauncherHome.pickerOnStart(on, false, wasHome)) picker(a);
     }
 
-    private static void setAlias(Context c, boolean on) {
-        ComponentName component = alias(c);
+    private static void setHome(Context c, boolean on) {
+        ComponentName component = home(c);
         PackageManager pm = c.getPackageManager();
-        // The manifest declares the alias disabled, so one never set is off.
+        // The manifest declares the Home activity disabled, so one never set is off.
         boolean now = pm.getComponentEnabledSetting(component) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
         if (now == on) return;
         try {
@@ -105,7 +106,7 @@ final class LauncherMode {
                             : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     PackageManager.DONT_KILL_APP);
         } catch (RuntimeException e) {
-            Log.w("iDroid", "cannot " + (on ? "enable" : "disable") + " the Home alias", e);
+            Log.w("iDroid", "cannot " + (on ? "enable" : "disable") + " the Home Home activity", e);
         }
     }
 
