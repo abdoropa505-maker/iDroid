@@ -192,7 +192,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private Bitmap frame;              // guarded by lock
     private final Matrix frameMatrix = new Matrix();
     private boolean portraitLocked;   // UI thread
-    private final android.graphics.Point displaySize = new android.graphics.Point();  // UI thread
     private int quarterTurns;          // guarded by lock: 0=portrait, 1=90deg CCW, 2=180deg, 3=90deg CW
     private boolean surfaceReady;      // guarded by lock
     private SurfaceHolder externalHolder;  // guarded by lock; the external display macOS or tvOS is on
@@ -622,9 +621,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         int rot = d != null ? d.getRotation() : Surface.ROTATION_0;
         int displayWidth = 0, displayHeight = 0;
         if (d != null) {
-            d.getRealSize(displaySize);
-            displayWidth = displaySize.x;
-            displayHeight = displaySize.y;
+            // Local to this call: the link's frame thread lays the panel out too, and a shared
+            // Point could be written by one thread's rotation while the other reads it.
+            android.graphics.Point size = new android.graphics.Point();
+            d.getRealSize(size);
+            displayWidth = size.x;
+            displayHeight = size.y;
         }
         // The sensor frame is the panel's as well (MotionSensors), so it takes the same flag:
         // a frame that disagreed with the picture would tilt the guest against its own UI.
