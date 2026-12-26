@@ -1721,9 +1721,10 @@ final class CameraLink implements Closeable {
     private void setTorch(boolean on) {
         handler.post(() -> {
             if (activeClient == null || session == null) {
-                // Only the log: a request that arrives with no session is dropped here, and the
-                // guest is told nothing. The line is what a device trace needs to see it happen.
-                Log.w("iDroidCamera", "torch: no camera session, dropped on=" + on);
+                // Only the log: the request reaches here before there is a session to apply it to,
+                // so nothing happens and the guest is told nothing. Not a drop: a request that a
+                // takeover is holding is applied when the session is ready.
+                Log.w("iDroidCamera", "torch: no camera session yet, on=" + on);
                 return;
             }
             // The socket reader can accept a newer ON/OFF while this setter waits behind
