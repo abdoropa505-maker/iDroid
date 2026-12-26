@@ -335,14 +335,30 @@ void report_status(const Status& s) {
   Status normalized = s;
   normalized.flags = (normalized.flags & ~kFlagBridgeEnabled) | kFlagKnown;
   bool first;
+  bool answered = false;
   {
     shm::Hold hold(g_shared->lock);
     if (g_shared->bridge_enabled) normalized.flags |= kFlagBridgeEnabled;
     first = (g_shared->status.flags & kFlagKnown) == 0;
     g_shared->status = normalized;
     g_shared->status_generation.fetch_add(1, std::memory_order_release);
+    // The host is the only side that knows whether the LED is lit. A status that has a flash
+    // available and is not on answers an ON wish with "not lit": drop the wish, so a link that
+    // restarts does not ask for it again and a guest that reopens the device is not told a torch
+    // is still pending. A status without a flash available says nothing about the wish and leaves
+    // it alone.
+    if (g_shared->desired_op == kRequestOn && (normalized.flags & kFlagAvailable) &&
+        !(normalized.flags & kFlagOn)) {
+      g_shared->has_desired = true;
+      g_shared->desired_op = kRequestOff;
+      g_shared->desired_level = 0.0f;
+      g_shared->owner_id = 0;
+      g_shared->owner_host_pid = 0;
+      answered = true;
+    }
   }
   shm::futex_wake_all(&g_shared->status_generation);
+  if (answered) shm::futex_wake_all(&g_shared->cmd_generation);
   if (first) {
     logf("ikernel: torch: %s, available=%u, on=%u, max_strength=%u",
          (normalized.flags & kFlagHasFlash) ? "flash present" : "no flash",
