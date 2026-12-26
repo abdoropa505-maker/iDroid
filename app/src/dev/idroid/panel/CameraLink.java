@@ -1289,23 +1289,12 @@ final class CameraLink implements Closeable {
      * Step 2 is also permitted after the dimensions handshake because the still dimensions stay fixed.
      */
     private boolean stepDownConfiguration(Client client) throws IOException {
-        if (client.sentPreview == null && activeSource != null) {
-            OutputStream out = client.socket.getOutputStream();
-            if (!previewDowngraded) {
-                previewDowngraded = true;
-                Size fallbackPreview = displayPreviewSize(activity, activeSource.sizes);
-                if (fallbackPreview != null && (fallbackPreview.getWidth() != reader.getWidth()
-                        || fallbackPreview.getHeight() != reader.getHeight())) {
-                    reader.close();
-                    reader = makeReader(client, out, fallbackPreview, 0);
-                    return true;
-                }
-            }
-        }
         // A still this change picked can be refused where the one the phone had before is taken.
         // Going back to that size keeps stills working at the resolution it had, which is better
-        // than stepping all the way down to the preview's own stream.
-        if (stillReader != null && !stillBackToExisting && activeSource != null) {
+        // than stepping all the way down to the preview's own stream, and it comes before the
+        // preview loses resolution. Only while the guest has not been told a still size: once the
+        // dimensions are negotiated they stay fixed for the session and for a resume.
+        if (stillReader != null && !stillBackToExisting && activeSource != null && client.sentStill == null) {
             stillBackToExisting = true;
             Size preview = previewSize(activity, activeSource.sizes);
             Size existing = existingStill(activity, activeSource.info, activeSource.sizes, preview);
@@ -1320,6 +1309,19 @@ final class CameraLink implements Closeable {
                 stillReader = wantJpeg ? makeJpegStillReader(client, out, existing)
                         : makeReader(client, out, existing, 1);
                 return true;
+            }
+        }
+        if (client.sentPreview == null && activeSource != null) {
+            OutputStream out = client.socket.getOutputStream();
+            if (!previewDowngraded) {
+                previewDowngraded = true;
+                Size fallbackPreview = displayPreviewSize(activity, activeSource.sizes);
+                if (fallbackPreview != null && (fallbackPreview.getWidth() != reader.getWidth()
+                        || fallbackPreview.getHeight() != reader.getHeight())) {
+                    reader.close();
+                    reader = makeReader(client, out, fallbackPreview, 0);
+                    return true;
+                }
             }
         }
         if (stillReader != null && stillReaderIsJpeg && !stillDowngradedToYuv) {
