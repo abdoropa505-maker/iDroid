@@ -5362,7 +5362,8 @@ bool necp_has_route_watch() { return g_has_necp.load(std::memory_order_acquire);
 // A network-v4 file can outlive its publisher, e.g. a standalone guest
 // running against the app root. Check even when inotify is available.
 void necp_route_tick() {
-  if (!g_has_necp) return;
+  // A guest holding a PF_ROUTE socket is a subscriber even when no NECP client is open.
+  if (!g_has_necp && !(route_sockets_open && route_sockets_open())) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (have_clients()) refresh_route();
   else stop_unused_route_watch();
