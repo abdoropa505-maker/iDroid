@@ -95,7 +95,9 @@ final class PerformanceRecorder {
             try {
                 File file = new File(Kernel.home(context), LOG);
                 log = new RandomAccessFile(file, "r");
-                logAt = Math.max(0, log.length() - 64 * 1024);
+                // From the end, not a window back: the record is of the seconds this run
+                // covers, and a window of older samples would be counted as if they were its.
+                logAt = log.length();
                 log.seek(logAt);
             } catch (IOException e) {
                 log = null;   // no GPU host: the panel link's frames are counted by the page instead
