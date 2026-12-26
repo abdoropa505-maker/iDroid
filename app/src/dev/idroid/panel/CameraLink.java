@@ -146,6 +146,7 @@ final class CameraLink implements Closeable {
     private boolean stillReaderIsJpeg;
     private boolean previewDowngraded;
     private boolean stillDowngradedToYuv;
+    private boolean stillBackToExisting;
     private ImageReader reader;
     private ImageReader stillReader;
     private CameraCaptureSession session;
@@ -1170,6 +1171,7 @@ final class CameraLink implements Closeable {
             if (preview == null) preview = still;
             previewDowngraded = false;
             stillDowngradedToYuv = false;
+            stillBackToExisting = false;
             reader = makeReader(client, out, preview, 0);
             stillReaderIsJpeg = false;
             if (!still.equals(preview)) {
@@ -1298,6 +1300,26 @@ final class CameraLink implements Closeable {
                     reader = makeReader(client, out, fallbackPreview, 0);
                     return true;
                 }
+            }
+        }
+        // A still this change picked can be refused where the one the phone had before is taken.
+        // Going back to that size keeps stills working at the resolution it had, which is better
+        // than stepping all the way down to the preview's own stream.
+        if (stillReader != null && !stillBackToExisting && activeSource != null) {
+            stillBackToExisting = true;
+            Size preview = previewSize(activity, activeSource.sizes);
+            Size existing = existingStill(activity, activeSource.info, activeSource.sizes, preview);
+            if (existing != null && (existing.getWidth() != stillReader.getWidth()
+                    || existing.getHeight() != stillReader.getHeight())) {
+                OutputStream out = client.socket.getOutputStream();
+                boolean wantJpeg = client.sentStillJpeg != null
+                        ? client.sentStillJpeg
+                        : supportsSize(jpegSizes(activeSource.info), existing);
+                stillReader.close();
+                stillReaderIsJpeg = wantJpeg;
+                stillReader = wantJpeg ? makeJpegStillReader(client, out, existing)
+                        : makeReader(client, out, existing, 1);
+                return true;
             }
         }
         if (stillReader != null && stillReaderIsJpeg && !stillDowngradedToYuv) {
@@ -1865,6 +1887,7 @@ final class CameraLink implements Closeable {
         stillReaderIsJpeg = false;
         previewDowngraded = false;
         stillDowngradedToYuv = false;
+        stillBackToExisting = false;
         if (reader != null) { reader.close(); reader = null; }
         if (stillReader != null) { stillReader.close(); stillReader = null; }
     }
