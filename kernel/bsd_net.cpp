@@ -4689,12 +4689,13 @@ bool have_clients() {
 }
 
 void stop_unused_route_watch() {
-  if (have_clients() || g_route_source < 0) return;
-  close(g_route_source);
-  g_route_source = -1;
+  if (have_clients()) return;
   // The grace the monitor was holding up goes with the monitor: a query after this must not
   // answer with a route nothing is watching any more.
   if (net_route_publish_settled) net_route_publish_settled(NetworkRoute{});
+  if (g_route_source < 0) return;
+  close(g_route_source);
+  g_route_source = -1;
 }
 
 // A route lookup that fails once (Android moving the default network between Wi-Fi and
@@ -4717,6 +4718,7 @@ void refresh_route() {
     route = network_route();
   }
   const uint64_t now = commpage::absolute_time();
+  const bool raw_empty = !route.addr;
   if (route.addr) {
     g_route_seen_up = true;
     g_route_last_up = now;
@@ -4733,6 +4735,9 @@ void refresh_route() {
   // The route this refresh settled on, grace included: a query answered while the grace
   // holds a route up describes the same network as the notification below.
   if (net_route_publish_settled) net_route_publish_settled(route);
+  // The grace is a deadline, not a state: come back when it runs out so a route held up
+  // for a lookup does not stay published for good.
+  if (raw_empty && g_route_seen_up) kevent::watch_network(-1);
   // A guest holding a PF_ROUTE socket learns about the change the way it would on a
   // device: one RTM_IFINFO, whether or not an NECP client happens to be open.
   if (net_route_changed) net_route_changed(route);
@@ -5331,7 +5336,7 @@ int carplay_socket_alias(int closing, dev_t dev, ino_t ino) {
 // The identity of a socket, for the route subscription: every alias of a socket shares one
 // SocketMeta, so its address is the socket's identity for as long as one descriptor holds it.
 int64_t net_route_socket_id(int fd) {
-  auto meta = socket_meta(fd, false);
+  auto meta = socket_meta(fd, true);
   return meta ? static_cast<int64_t>(reinterpret_cast<intptr_t>(meta.get())) : 0;
 }
 
@@ -5341,6 +5346,14 @@ int64_t net_route_socket_id(int fd) {
 void net_route_socket_registered() {
   std::lock_guard<std::mutex> lock(g_necp_lock);
   start_route_watch();
+  // The periodic check is what a guest has when the network file says nothing.
+  kevent::watch_network(-1);
+}
+
+// The last guest subscriber closing stops a monitor it alone was keeping open.
+void net_route_socket_released() {
+  std::lock_guard<std::mutex> lock(g_necp_lock);
+  stop_unused_route_watch();
 }
 
 bool net_route_fd(int fd) {

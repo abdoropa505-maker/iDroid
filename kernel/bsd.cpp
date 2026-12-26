@@ -1424,8 +1424,8 @@ void dev_synth_duplicated(int from, int to);
 Sys duplicated(int from, int to, bool clofork = false) {
   if (to >= 0) {
     kevent::fd_duplicated(from, to);
+    necp_duplicated(from, to, clofork);  // duplicates the socket metadata too
     if (route_socket_duplicated) route_socket_duplicated(from, to);
-    necp_duplicated(from, to, clofork);
     fsevents::fd_duplicated(from, to);
     dev_synth_duplicated(from, to);
   }

@@ -419,6 +419,7 @@ bool route_sockets_open() {
 
 __attribute__((weak)) int64_t net_route_socket_id(int fd);    // bsd_net.cpp
 __attribute__((weak)) void net_route_socket_registered();     // bsd_net.cpp
+__attribute__((weak)) void net_route_socket_released();       // bsd_net.cpp
 
 bool route_slot_hold(size_t i) {
   bool free_slot = false;
@@ -437,6 +438,8 @@ int route_slot_of(int64_t id) {
 
 // A guest opened a routing socket: one subscription for its socket, however many descriptors
 // of it the guest ends up with.
+static void route_flush_owed();  // serves a subscriber that was busy through both passes
+
 void route_socket_opened(int fd) {
   // The guest may be the only subscriber: nothing else would start the monitor.
   if (net_route_socket_registered) net_route_socket_registered();
@@ -474,6 +477,7 @@ void route_socket_opened(int fd) {
       g_route_notified_set = true;
     }
     route_slot_release(i);
+    route_flush_owed();
     return;
   }
 }
@@ -497,16 +501,26 @@ void route_socket_closed(int64_t id) {
       if (g_route_refs[i].compare_exchange_weak(refs, refs - 1)) return;
       continue;
     }
-    if (!route_slot_hold(i)) return;  // a notification holds it and will finish this
+    bool held = route_slot_hold(i);
+    for (int tries = 0; !held && tries < 64; ++tries) {  // a send holds it for microseconds
+      sched_yield();
+      held = route_slot_hold(i);
+    }
+    if (!held) return;
     if (g_route_refs[i].load() == 1) {
       const int own = g_route_own[i].load() - 1;
+      struct stat st {};
+      const bool ours = own >= 0 && !fstat(own, &st) && stamp_of(st) == g_route_stamp[i].load();
       g_route_refs[i] = 0;
       g_route_own[i] = 0;
       g_route_id[i] = 0;
       route_slot_release(i);
-      if (own >= 0) close(own);
+      if (ours) close(own);
       // No subscriber keeps a baseline: the next one takes the state it finds.
-      if (!route_sockets_open()) g_route_notified_set = false;
+      if (!route_sockets_open()) {
+        g_route_notified_set = false;
+        if (net_route_socket_released) net_route_socket_released();
+      }
     } else {
       route_slot_release(i);
     }
@@ -590,6 +604,29 @@ bool notify_slot(size_t i, const uint8_t* message, size_t len) {
   return true;
 }
 
+namespace {
+uint8_t g_route_last_message[112 + 24];
+size_t g_route_last_len = 0;
+std::mutex g_route_message_lock;
+}  // namespace
+
+static void route_owed_message(const uint8_t* message, size_t len) {
+  if (len > sizeof g_route_last_message) return;
+  std::lock_guard<std::mutex> lock(g_route_message_lock);
+  memcpy(g_route_last_message, message, len);
+  g_route_last_len = len;
+}
+
+// A subscriber that was mid-registration through both passes is owed the change it missed.
+static void route_flush_owed() {
+  std::lock_guard<std::mutex> lock(g_route_message_lock);
+  if (!g_route_last_len) return;
+  for (size_t i = 0; i < kRouteSockets; ++i) {
+    if (!g_route_owe[i].load()) continue;
+    if (notify_slot(i, g_route_last_message, g_route_last_len)) g_route_owe[i] = false;
+  }
+}
+
 void net_route_changed(const NetworkRoute& route) {
   if (!route_sockets_open()) return;  // nobody to tell, and no probe to run
   // One sample of the interface, so the key and the message describe the same
@@ -605,6 +642,8 @@ void net_route_changed(const NetworkRoute& route) {
   uint8_t message[112 + 24];
   const size_t len = ifinfo_message(message, sizeof message, info, flags);
   if (!len) return;
+  // Kept so a subscriber that was busy for both passes is served the moment it lets go.
+  route_owed_message(message, len);
   for (size_t i = 0; i < kRouteSockets; ++i) {
     if (!notify_slot(i, message, len)) g_route_owe[i] = true;  // mid-registration: owed
   }
