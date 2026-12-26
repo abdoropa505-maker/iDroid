@@ -298,17 +298,20 @@ public final class TorchLinkTest {
         startPreview(s, false);
 
         s.onCameraTorchRequested(true);
-        s.cameraRequestFailed(true);
+        s.cameraRequestFailed(s.currentCameraRequestSeq(true));
         check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "failed ON is reported as off");
         check(!s.endCamera(), "close after the failed request needs no standalone OFF");
         check(!s.beginCameraTakeover(), "the reopen does not restore the failed ON");
         startPreview(s, false);
         check((statusFlags(s) & TorchLinkState.FLAG_ON) == 0, "reopened session is dark");
 
-        // A request the guest sends while the failed one is being reported is newer: keep it.
+        // A request the guest sends while the failed one is being reported is newer: keep it,
+        // even when it asks for the same ON.
         s.onCameraTorchRequested(true);
-        s.cameraRequestFailed(false);
-        check(s.isCurrentCameraRequest(true), "a newer ON survives the failed request's report");
+        long older = s.currentCameraRequestSeq(true);
+        s.onCameraTorchRequested(true);
+        s.cameraRequestFailed(older);
+        check(s.isCurrentCameraRequest(true), "a newer ON with the same value survives the report");
         s.onCameraTorchRequested(false);
 
         // A fresh ON after the failure is still honoured.

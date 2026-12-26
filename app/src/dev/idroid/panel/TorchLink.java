@@ -138,14 +138,16 @@ final class TorchLink {
         }
     }
 
-    static boolean isCurrentCameraRequest(CameraTorch torch, boolean on) {
+    /** The sequence number of the guest's live camera torch request, or -1 if it is stale. */
+    static long currentCameraTorchRequest(CameraTorch torch, boolean on) {
         TorchLink t;
         synchronized (TorchLink.class) {
             t = instance;
         }
-        if (t == null) return false;
+        if (t == null) return -1;
         synchronized (t.lock) {
-            return t.cameraTorch == torch && t.state.isCurrentCameraRequest(on);
+            if (t.cameraTorch != torch) return -1;
+            return t.state.currentCameraRequestSeq(on);
         }
     }
 
@@ -164,11 +166,12 @@ final class TorchLink {
     }
 
     /**
-     * A guest torch request the camera could not carry out. The guest is told the LED is off,
-     * and that request is dropped so the reopening camera does not light it again behind a
-     * status that says otherwise. A newer request from the guest is kept.
+     * A guest torch request the camera could not carry out, named by the sequence number
+     * currentCameraTorchRequest() handed out. The guest is told the LED is off, and that request
+     * is dropped so the reopening camera does not light it again behind a status that says
+     * otherwise. A newer request from the guest is kept.
      */
-    static void cameraTorchFailed(CameraTorch torch, boolean requested) {
+    static void cameraTorchFailed(CameraTorch torch, long request) {
         TorchLink t;
         synchronized (TorchLink.class) {
             t = instance;
@@ -176,7 +179,7 @@ final class TorchLink {
         if (t == null) return;
         synchronized (t.lock) {
             if (t.cameraTorch != torch) return;
-            t.state.cameraRequestFailed(requested);
+            t.state.cameraRequestFailed(request);
         }
         t.publishStatus();
     }

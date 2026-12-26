@@ -1730,7 +1730,8 @@ final class CameraLink implements Closeable {
             if (activeClient == null || session == null) return;
             // The socket reader can accept a newer ON/OFF while this setter waits behind
             // onConfigured. Do not replay a request that the newer command already revoked.
-            if (!TorchLink.isCurrentCameraRequest(torch, on)) return;
+            long request = TorchLink.currentCameraTorchRequest(torch, on);
+            if (request < 0) return;
             if (torchOn != on) {
                 torchOn = on;
                 if (activeFlashCaptureMode == 0) {
@@ -1741,7 +1742,7 @@ final class CameraLink implements Closeable {
                         // LED is not lit, the failure is named, and the camera is reopened rather
                         // than left on a session whose preview no longer runs.
                         Log.w("iDroidCamera", "torch: preview request for on=" + on + " failed", e);
-                        TorchLink.cameraTorchFailed(torch, on);
+                        TorchLink.cameraTorchFailed(torch, request);
                         releaseCamera();  // or the reopening would undo a later request
                         lose();
                         return;

@@ -38,6 +38,7 @@ final class TorchLinkState {
     private boolean cameraDesiredOn;   // guest's latest requested torch state while camera holds LED
     private boolean cameraDesiredFromStandalone; // cameraDesiredOn was inherited from standalone ownedOn
     private boolean cameraProvisional; // true between cameraOpening and Android confirming takeover
+    private long cameraRequestSeq;     // bumped for every guest request while the camera holds the LED
     private boolean cameraProvisionalOff; // guest turned torch off during provisional takeover
     private boolean pendingRestartOn;  // carry uncancelled cameraDesiredOn across device close/reopen
     private long settledEpoch;         // advanced by a barrier on callbackHandler after ON succeeds
@@ -120,6 +121,7 @@ final class TorchLinkState {
     void onCameraTorchRequested(boolean wantOn) {
         cameraDesiredOn = wantOn;
         cameraDesiredFromStandalone = false;
+        cameraRequestSeq++;
         if (cameraProvisional) cameraProvisionalOff = !wantOn;
     }
 
@@ -128,13 +130,22 @@ final class TorchLinkState {
     }
 
     /**
-     * The guest's request could not be carried out and was reported back as off. Drop it, so the
-     * camera reopening after the failure does not light the LED the guest was just told is dark.
-     * A request the guest sent after this one is newer and stays: only the failed state is
-     * dropped, not whatever replaced it.
+     * The sequence number of the live request for this state, or -1 when the guest has already
+     * asked for something else. Pass the number back with cameraRequestFailed() so a failure
+     * cannot be blamed on a later request that happens to want the same thing.
      */
-    void cameraRequestFailed(boolean requested) {
-        if (cameraDesiredOn != requested) return;
+    long currentCameraRequestSeq(boolean wantOn) {
+        return isCurrentCameraRequest(wantOn) ? cameraRequestSeq : -1;
+    }
+
+    /**
+     * The request numbered seq could not be carried out and was reported back as off. Drop it,
+     * so the camera reopening after the failure does not light the LED the guest was just told
+     * is dark. A request the guest sent after this one is newer and stays, even when it asks for
+     * the same state.
+     */
+    void cameraRequestFailed(long seq) {
+        if (seq < 0 || seq != cameraRequestSeq) return;
         cameraDesiredOn = false;
         cameraDesiredFromStandalone = false;
         pendingRestartOn = false;
