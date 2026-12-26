@@ -52,8 +52,8 @@
     <string name="perf_look_android">Android</string>
     <string name="perf_look_ios">iOS</string>
     <string name="perf_look_idroid_detail">Matches the rest of Settings</string>
-    <string name="perf_look_android_detail">Like Android's settings</string>
-    <string name="perf_look_ios_detail">Like iOS's settings</string>
+    <string name="perf_look_android_detail">Like Android\'s settings</string>
+    <string name="perf_look_ios_detail">Like iOS\'s settings</string>
     <string name="perf_look_note">This changes this page only. Every other screen keeps the app\'s own look.</string>
 
     <string name="perf_report">Report</string>
