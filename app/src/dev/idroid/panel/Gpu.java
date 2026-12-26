@@ -619,13 +619,19 @@ final class Gpu {
 
     static boolean preferTurnip(File home, List<String> record, String stamp, Device device, boolean preferSoc) {
         boolean stamped = record.size() >= 2 && stamp.equals(record.get(1));
-        if (preferSoc && !stamped) return true;
-        if (stamped && "turnip".equals(record.get(0))) return true;
+        File log = home != null ? new File(home, "gpu-host.log") : null;
+        // The caller reads this before clearing it, so it is the previous boot's: a driver the
+        // floor refused there cannot take this device, and the boot after a new stamp would
+        // spend its first attempt on the same refusal.
+        boolean floorRefused = log != null && missingCapabilities(log, 0);
+        if (GpuDriverOrder.preferBundled(stamped, record.isEmpty() ? "" : record.get(0), preferSoc,
+                floorRefused))
+            return true;
         // The probe only creates a device. It can still be lost drawing the first
         // login frame. Check the previous boot's first 64 KiB before clearing it.
-        return home != null && device == Device.MAC
+        return log != null && device == Device.MAC
                 && stamped && "system".equals(record.get(0))
-                && says(new File(home, "gpu-host.log"), 0, "(rt-device-lost)");
+                && says(log, 0, "(rt-device-lost)");
     }
 
     static boolean carriesTurnip(Context c) {
