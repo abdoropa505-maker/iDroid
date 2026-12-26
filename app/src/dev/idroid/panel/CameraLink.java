@@ -125,6 +125,8 @@ final class CameraLink implements Closeable {
     /** Timed retries, and hardware errors, since the last frame or resume. */
     private volatile int retries, errors;
     private static final int LIMIT = 5;
+    /** Whether the give-up after the last retry was already shown and logged. */
+    private boolean lostReported;
     private final Runnable retry = this::recover;
     private final TorchLink.CameraTorch torch = this::setTorch;
     private boolean torchOn; // Camera handler only
@@ -423,6 +425,7 @@ final class CameraLink implements Closeable {
         if (closed || paused || current != client || !granted()) return;
         releaseCamera();
         lost = false;
+        lostReported = false;
         handler.removeCallbacks(retry);
         final int opened = generation;
         activeClient = client;
@@ -1730,6 +1733,11 @@ final class CameraLink implements Closeable {
                     try {
                         session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), previewCallback, handler);
                     } catch (CameraAccessException | IllegalStateException e) {
+                        // The preview could not be re-requested for the torch: the guest is told the
+                        // LED is not lit, the failure is named, and the camera is reopened rather
+                        // than left on a session whose preview no longer runs.
+                        Log.w("iDroidCamera", "torch: preview request for on=" + on + " failed", e);
+                        TorchLink.cameraTorchSet(torch, false);
                         releaseCamera();  // or the reopening would undo a later request
                         lose();
                         return;
@@ -1745,7 +1753,16 @@ final class CameraLink implements Closeable {
     private void lose() {
         lost = true;
         handler.removeCallbacks(retry);
-        if (retries < LIMIT) handler.postDelayed(retry, 500L << retries++);
+        if (retries < LIMIT) {
+            handler.postDelayed(retry, 500L << retries++);
+        } else if (!lostReported) {
+            // The last retry is spent: say so once instead of leaving a black preview with no
+            // reason anywhere.
+            lostReported = true;
+            Log.w("iDroidCamera", "camera: still unavailable after " + retries + " attempts");
+            android.widget.Toast.makeText(activity, R.string.camera_lost,
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     private void recover() {
