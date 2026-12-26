@@ -4655,9 +4655,12 @@ void start_route_watch() {
   // A retry watch can exist before a usable route snapshot. Keep the existing
   // on-read fallback for its lifetime, including later snapshot withdrawals.
   g_poll_route_reads = access((home + "/network-v4").c_str(), F_OK) != 0;
+  const bool guest_subscribers = route_sockets_open && route_sockets_open();
   if (!g_poll_route_reads || access((home + "/network-dns").c_str(), F_OK) == 0) {
-    // The timer and its lazy epoll descriptor take priority over a retry watch.
-    if (g_poll_route_reads) kevent::watch_network(-1);
+    // The timer and its lazy epoll descriptor take priority over a retry watch. A guest
+    // that holds a route socket gets the periodic check too: its changes need not come
+    // through the file the watch is on.
+    if (g_poll_route_reads || guest_subscribers) kevent::watch_network(-1);
     fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     // Leave one descriptor for the live UDP source probe.
     if (fd >= 0 && g_poll_route_reads) {
@@ -5543,11 +5546,12 @@ void necp_reset(NecpReset how) {
   }
   std::erase_if(g_necp, [](const auto& d) { return d.fds.empty(); });
   g_has_necp = !g_necp.empty();
+  for (int fd : closing) close(fd);
+  // After the sweep: the watch must not take a number that is about to be closed.
   if (have_clients() && (how != NecpReset::Spawn || (route_sockets_open && route_sockets_open()))) {
     start_route_watch();
     refresh_route();
   }
-  for (int fd : closing) close(fd);
 }
 
 // A private loopback socket's name goes when its last descriptor does (in any process: a

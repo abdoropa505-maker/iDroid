@@ -207,8 +207,15 @@ int main() {
     fprintf(stderr, "the kernel holds no duplicate of the route socket\n");
     return 14;
   }
-  const int replacement = open("/dev/null", O_RDONLY);
-  if (replacement < 0 || dup2(replacement, held) != held) {
+  // A datagram socket pair, so a message wrongly sent to the number is observable on the
+  // other end rather than swallowed the way /dev/null would.
+  int pair[2] = {-1, -1};
+  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair)) {
+    fprintf(stderr, "cannot make the replacement socket\n");
+    return 15;
+  }
+  const int replacement = pair[0];
+  if (dup2(replacement, held) != held) {
     fprintf(stderr, "cannot replace the kernel's duplicate\n");
     return 15;
   }
@@ -223,9 +230,15 @@ int main() {
   }
   // The replacement is the guest's file: it must still be open and hold no message.
   unsigned char replacement_data[64];
-  if (fcntl(replacement, F_GETFD) < 0 || read(replacement, replacement_data, sizeof replacement_data) != 0) {
-    fprintf(stderr, "the kernel closed or wrote to the file that took its number\n");
+  if (fcntl(replacement, F_GETFD) < 0) {
+    fprintf(stderr, "the kernel closed the socket that took its number\n");
     return 20;
+  }
+  pollfd arrived{pair[1], POLLIN, 0};
+  if (poll(&arrived, 1, 0) > 0 &&
+      recv(pair[1], replacement_data, sizeof replacement_data, MSG_DONTWAIT) > 0) {
+    fprintf(stderr, "the socket that took the kernel's number received the message\n");
+    return 22;
   }
   // And the entry is gone: another change sends nothing either.
   fixture.addr = htonl(0xc0a80134);

@@ -103,6 +103,7 @@ bool local_dgram(int fd);
 Sys net_dgram_write(int fd, iovec* iov, int count);
 bool net_route_fd(int fd);
 __attribute__((weak)) void net_route_fd_closed(int fd);  // bsd_if.cpp
+__attribute__((weak)) void net_route_after_fork();       // bsd_if.cpp
 Sys net_route_write(int fd, uint64_t buf, size_t len);
 bool net_ctl_fd(int fd);
 Sys net_ctl_write(int fd, const void* buf, size_t len);
@@ -2831,6 +2832,8 @@ void reset_sync_after_fork() {
 }
 
 void reset_fd_slots_after_fork() {
+  // A child keeps no route subscription: the parent notifies the socket it shares.
+  if (net_route_after_fork) net_route_after_fork();
   for (auto& slot : fd_slots) new (&slot) Lock();
   for (auto& list : fd_watches) list = nullptr;  // other threads' stacks: gone
 }
