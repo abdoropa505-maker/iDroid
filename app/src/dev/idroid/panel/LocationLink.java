@@ -39,8 +39,10 @@ final class LocationLink {
     private static final float COARSE_REJECT_MIN_M = 60f;
     private static final String ASKED = "location-asked";  // the "panel" preferences' key
     private static final String WIFI_ASKED = "wifi-location-asked";
-    /** The activity whose reason dialog is on screen, so a second ask does not stack another. */
-    private static Activity asking;
+    /** The activity whose reason dialog is on screen, so a second ask does not stack another.
+     *  Weak: the dialog goes with its activity, and holding the activity here would outlive it. */
+    private static java.lang.ref.WeakReference<Activity> asking =
+            new java.lang.ref.WeakReference<>(null);
 
     static final int DEMAND_OFF = 0;
     static final int DEMAND_BALANCED = 1;
@@ -90,15 +92,15 @@ final class LocationLink {
     static void ask(Activity a) {
         if (granted(a)) return;
         android.content.SharedPreferences prefs = a.getSharedPreferences("panel", Context.MODE_PRIVATE);
-        if (prefs.getBoolean(ASKED, false) || asking == a) return;
-        asking = a;
+        if (prefs.getBoolean(ASKED, false) || asking.get() == a) return;
+        asking = new java.lang.ref.WeakReference<>(a);
         // The reason gets its own step: a toast can be gone before Android's dialog is read, and
         // then the user is asked without knowing what for.
         Dialogs.builder(a)
                 .setTitle(R.string.location_access)
                 .setMessage(R.string.location_why)
                 .setPositiveButton(R.string.location_continue, (d, w) -> {
-                    if (asking == a) asking = null;
+                    if (asking.get() == a) asking.clear();
                     // Only Continue uses up the one system prompt behind this dialog: dismissing
                     // it was not an answer, so the next start asks again.
                     prefs.edit().putBoolean(ASKED, true).apply();
@@ -106,7 +108,7 @@ final class LocationLink {
                             Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST);
                 })
                 .setOnCancelListener(d -> {
-                    if (asking == a) asking = null;
+                    if (asking.get() == a) asking.clear();
                 })
                 .show();
     }
