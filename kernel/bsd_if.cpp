@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <vector>
@@ -369,27 +370,21 @@ bool net_route_fd(int fd);  // bsd_net.cpp: is this fd still a guest PF_ROUTE so
 // whatever they concluded when they subscribed, and an app that came up before
 // the default route did stays "offline" until it is relaunched (#210).
 //
-// A fixed array of atomics, not a vector behind a mutex: the guest forks a
-// process per app, and a child that inherits a held mutex would never release
-// it.
-// Two numbers per slot, both stored plus one so a zero-filled array means
-// "empty": the guest's descriptor, used only to notice that it went away, and a
-// duplicate the kernel holds itself. The subscription belongs to the socket, so
-// a guest that closes its descriptor and keeps a duplicate of it still hears
-// about route changes.
+// A subscription belongs to the socket, not to a descriptor number: the kernel already gives
+// every socket an identity that all its aliases share (bsd_net's SocketMeta), and already
+// reports every duplication and every close. A slot here is one socket, and the count of the
+// guest's descriptors for it comes from those reports, so nothing has to be guessed by
+// looking through the descriptor table.
+//
+// A fixed array of atomics, not a vector behind a mutex: the guest forks a process per app,
+// and a child that inherits a held mutex would never release it.
 constexpr int kRouteSockets = 16;
-std::atomic<int> g_route_guest[kRouteSockets];
+std::atomic<int64_t> g_route_id[kRouteSockets];
 std::atomic<int> g_route_own[kRouteSockets];
-// The socket's identity (device and inode), so a number the guest hands to dup2
-// later cannot stand in for it.
-std::atomic<uint64_t> g_route_stamp[kRouteSockets];
-// A slot is held while one thread registers or retires it: the guest's close can arrive on
-// another thread than the one that opened the socket.
+std::atomic<int> g_route_refs[kRouteSockets];
+std::atomic<uint64_t> g_route_stamp[kRouteSockets];  // the socket's device and inode
 std::atomic<bool> g_route_busy[kRouteSockets];
-// A change a slot missed while it was mid-registration, and a close that arrived while a
-// notification held it: both are finished by whoever holds the slot when it lets go.
-std::atomic<bool> g_route_owe[kRouteSockets];
-std::atomic<int> g_route_pending_close[kRouteSockets];
+std::atomic<bool> g_route_owe[kRouteSockets];  // a change this slot was mid-registration for
 std::atomic<uint64_t> g_route_notified{0};
 std::atomic<bool> g_route_notified_set{false};
 
@@ -416,7 +411,14 @@ uint64_t route_state(const NetworkRoute& route, const NetIfInfo& info, int32_t f
   return state;
 }
 
-bool route_sockets_open();
+bool route_sockets_open() {
+  for (auto& refs : g_route_refs)
+    if (refs.load() > 0) return true;
+  return false;
+}
+
+__attribute__((weak)) int64_t net_route_socket_id(int fd);    // bsd_net.cpp
+__attribute__((weak)) void net_route_socket_registered();     // bsd_net.cpp
 
 bool route_slot_hold(size_t i) {
   bool free_slot = false;
@@ -425,18 +427,35 @@ bool route_slot_hold(size_t i) {
 
 void route_slot_release(size_t i) { g_route_busy[i] = false; }
 
+// The slot that carries `id`, or -1.
+int route_slot_of(int64_t id) {
+  if (!id) return -1;
+  for (size_t i = 0; i < kRouteSockets; ++i)
+    if (g_route_refs[i].load() > 0 && g_route_id[i].load() == id) return static_cast<int>(i);
+  return -1;
+}
+
+// A guest opened a routing socket: one subscription for its socket, however many descriptors
+// of it the guest ends up with.
 void route_socket_opened(int fd) {
+  // The guest may be the only subscriber: nothing else would start the monitor.
+  if (net_route_socket_registered) net_route_socket_registered();
+  const int64_t id = net_route_socket_id ? net_route_socket_id(fd) : 0;
+  if (!id) return;
+  const int known = route_slot_of(id);
+  if (known >= 0) {
+    g_route_refs[known]++;
+    return;
+  }
   for (size_t i = 0; i < kRouteSockets; ++i) {
-    if (!route_slot_hold(i)) continue;  // another thread is registering or retiring it
-    if (g_route_guest[i].load() == fd + 1) {
-      route_slot_release(i);
-      return;  // already registered
-    }
-    if (g_route_guest[i].load() != 0) {
+    if (!route_slot_hold(i)) continue;
+    if (g_route_refs[i].load() != 0) {
       route_slot_release(i);
       continue;
     }
-    const int own = dup(fd);
+    // Above the range a guest normally uses, so a dup2 onto the number is not a case that
+    // occurs; the identity is still checked before every send.
+    const int own = fcntl(fd, F_DUPFD_CLOEXEC, 900);
     struct stat st {};
     if (own < 0) {
       route_slot_release(i);
@@ -444,7 +463,8 @@ void route_socket_opened(int fd) {
     }
     g_route_stamp[i] = fstat(own, &st) ? 0 : stamp_of(st);
     g_route_own[i] = own + 1;
-    g_route_guest[i] = fd + 1;
+    g_route_id[i] = id;
+    g_route_refs[i] = 1;
     // The first subscriber takes the state it finds as the one it already knows:
     // a notification reports a change, not the state the guest just read.
     if (!g_route_notified_set.load()) {
@@ -458,69 +478,53 @@ void route_socket_opened(int fd) {
   }
 }
 
-// Another descriptor of this process that refers to the same socket as `own`.
-int other_descriptor(int own, int skip) {
-  struct stat mine {};
-  if (fstat(own, &mine)) return -1;
-  // The guest's own limit, not an arbitrary 1024: a duplicate past that keeps its
-  // subscription.
-  struct rlimit limit {};
-  int highest = 1024;
-  // The guest's own limit, capped: a close is not the place for tens of thousands of
-  // probes, and a duplicate past this many descriptors is not a case this serves.
-  if (!getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur != RLIM_INFINITY)
-    highest = limit.rlim_cur < 4096 ? static_cast<int>(limit.rlim_cur) : 4096;
-  for (int fd = 0; fd < highest; ++fd) {
-    if (fd == own || fd == skip) continue;
-    struct stat st {};
-    if (fstat(fd, &st)) continue;
-    if (st.st_dev == mine.st_dev && st.st_ino == mine.st_ino) return fd;
-  }
-  return -1;
+// The guest duplicated a descriptor: where it was a subscribed socket, the alias is one more
+// descriptor of the same subscription.
+void route_socket_duplicated(int from, int to) {
+  (void)from;
+  const int64_t id = net_route_socket_id ? net_route_socket_id(to) : 0;
+  const int i = route_slot_of(id);
+  if (i >= 0) g_route_refs[i]++;
 }
 
-// Retire one slot's subscription for `fd`, the descriptor the guest closed or replaced. The
-// caller holds the slot.
-void route_slot_retire(size_t i, int fd) {
-  const int own = g_route_own[i].load() - 1;
-  const int kept = own >= 0 ? other_descriptor(own, fd) : -1;
-  if (kept >= 0) {
-    g_route_guest[i] = kept + 1;  // the subscription lives on the socket
+// A descriptor of a subscribed socket went: the subscription ends with its last one.
+void route_socket_closed(int64_t id) {
+  const int i = route_slot_of(id);
+  if (i < 0) return;
+  int refs = g_route_refs[i].load();
+  while (refs > 0) {
+    if (refs > 1) {
+      if (g_route_refs[i].compare_exchange_weak(refs, refs - 1)) return;
+      continue;
+    }
+    if (!route_slot_hold(i)) return;  // a notification holds it and will finish this
+    if (g_route_refs[i].load() == 1) {
+      const int own = g_route_own[i].load() - 1;
+      g_route_refs[i] = 0;
+      g_route_own[i] = 0;
+      g_route_id[i] = 0;
+      route_slot_release(i);
+      if (own >= 0) close(own);
+      // No subscriber keeps a baseline: the next one takes the state it finds.
+      if (!route_sockets_open()) g_route_notified_set = false;
+    } else {
+      route_slot_release(i);
+    }
     return;
   }
-  // Only close the socket this holds: a guest dup2 onto the number would otherwise have us
-  // close its file.
-  struct stat st {};
-  if (own >= 0 && !fstat(own, &st) && stamp_of(st) == g_route_stamp[i].load()) close(own);
-  g_route_own[i] = 0;
-  g_route_guest[i] = 0;
 }
 
-// The guest closed or replaced this descriptor. If it was a route socket, the
-// subscription moves to a surviving duplicate, or ends with the socket.
-void net_route_fd_closed(int fd) {
+// A forked child drops the registry: the parent notifies the socket they share, and both
+// would send twice. It registers its own when it opens one.
+void net_route_after_fork() {
   for (size_t i = 0; i < kRouteSockets; ++i) {
-    if (!route_slot_hold(i)) {
-      // A notification holds it: it finishes this close when it lets go, rather than
-      // dropping it.
-      g_route_pending_close[i] = fd + 1;
-      continue;
-    }
-    if (g_route_guest[i].load() != fd + 1) {
-      route_slot_release(i);
-      continue;
-    }
-    route_slot_retire(i, fd);
-    route_slot_release(i);
+    g_route_own[i] = 0;
+    g_route_id[i] = 0;
+    g_route_refs[i] = 0;
+    g_route_busy[i] = false;
+    g_route_owe[i] = false;
   }
-  // No subscriber keeps a baseline: the next one takes the state it finds.
-  if (!route_sockets_open()) g_route_notified_set = false;
-}
-
-bool route_sockets_open() {
-  for (auto& own : g_route_own)
-    if (own.load() != 0) return true;
-  return false;
+  g_route_notified_set = false;
 }
 
 // One RTM_IFINFO for en0 in its current state: the same message NET_RT_IFLIST
@@ -562,8 +566,6 @@ size_t ifinfo_message(uint8_t* out, size_t cap, const NetIfInfo& info, int32_t f
   return hdr_len + sdl_len;
 }
 
-// Called when the default route or the interface state changes. Every open
-// PF_ROUTE socket gets one message; a state that did not change sends none.
 // Tell one subscriber, holding its slot for the whole send. Returns false where the slot
 // could not be taken.
 bool notify_slot(size_t i, const uint8_t* message, size_t len) {
@@ -573,36 +575,17 @@ bool notify_slot(size_t i, const uint8_t* message, size_t len) {
     route_slot_release(i);
     return true;
   }
-  // Check before duplicating: a number the guest replaced refers to its own file now, and
-  // closing a copy of that could release locks the guest holds on it.
   struct stat st {};
   if (fstat(own, &st) || stamp_of(st) != g_route_stamp[i].load()) {
+    // The number is not the socket any more: the subscription cannot reach it.
     g_route_own[i] = 0;
-    g_route_guest[i] = 0;
+    g_route_id[i] = 0;
+    g_route_refs[i] = 0;
     route_slot_release(i);
     return true;
   }
-  // The copy pins the socket through the send. The slot is held, so the last-close scan
-  // cannot take this copy for a guest duplicate.
-  const int copy = dup(own);
-  if (copy >= 0) {
-    struct stat copy_st {};
-    if (fstat(copy, &copy_st) || stamp_of(copy_st) != g_route_stamp[i].load()) {
-      close(copy);
-      g_route_own[i] = 0;
-      g_route_guest[i] = 0;
-    } else {
-      send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
-      close(copy);
-    }
-  }
+  send(own, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
   route_slot_release(i);
-  // A close that arrived while this held the slot is finished now.
-  const int pending = g_route_pending_close[i].exchange(0);
-  if (pending && route_slot_hold(i)) {
-    if (g_route_guest[i].load() == pending) route_slot_retire(i, pending - 1);
-    route_slot_release(i);
-  }
   return true;
 }
 
@@ -622,10 +605,8 @@ void net_route_changed(const NetworkRoute& route) {
   const size_t len = ifinfo_message(message, sizeof message, info, flags);
   if (!len) return;
   for (size_t i = 0; i < kRouteSockets; ++i) {
-    if (!notify_slot(i, message, len)) g_route_owe[i] = true;  // mid-change: owed this one
+    if (!notify_slot(i, message, len)) g_route_owe[i] = true;  // mid-registration: owed
   }
-  // Whatever was owed and is free now gets it; one that is still busy keeps it owed for the
-  // next change, and nothing is resent to the others.
   for (size_t i = 0; i < kRouteSockets; ++i) {
     if (!g_route_owe[i].load()) continue;
     if (notify_slot(i, message, len)) g_route_owe[i] = false;

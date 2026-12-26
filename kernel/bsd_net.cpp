@@ -5325,6 +5325,13 @@ int carplay_socket_alias(int closing, dev_t dev, ino_t ino) {
   return -1;
 }
 
+// The identity of a socket, for the route subscription: every alias of a socket shares one
+// SocketMeta, so its address is the socket's identity for as long as one descriptor holds it.
+int64_t net_route_socket_id(int fd) {
+  auto meta = socket_meta(fd, false);
+  return meta ? static_cast<int64_t>(reinterpret_cast<intptr_t>(meta.get())) : 0;
+}
+
 // A guest's PF_ROUTE socket is a subscriber in its own right, so opening one starts the
 // monitor that NECP clients otherwise start. Defined outside the anonymous namespace: an
 // internal symbol is dropped and the guest's weak reference stays null.

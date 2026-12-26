@@ -45,6 +45,13 @@ const char* root() { return "/"; }
 size_t root_len() { return 1; }
 }  // namespace idroid::path
 namespace idroid::trap {
+// The kernel identifies a socket by the metadata every alias shares; in this harness the
+// socket's inode stands in for it.
+int64_t net_route_socket_id(int fd) {
+  struct stat st {};
+  if (fstat(fd, &st)) return 0;
+  return static_cast<int64_t>(st.st_ino);
+}
 static NetworkRoute fixture;
 NetworkRoute network_route() { return fixture; }
 uint32_t net_guest_ifindex_to_host(uint32_t) { return 0; }
@@ -60,7 +67,9 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
 }
 Sys net_mib(const int*, unsigned, uint64_t, uint64_t);
 void route_socket_opened(int fd);
-void net_route_fd_closed(int fd);
+void route_socket_duplicated(int from, int to);
+void route_socket_closed(int64_t id);
+int64_t net_route_socket_id(int fd);
 bool net_route_fd(int) { return true; }  // the test socket is the one registered
 void net_route_changed(const NetworkRoute& route);
 void net_route_publish_settled(const NetworkRoute& route);
@@ -72,7 +81,7 @@ namespace {
 int kernel_duplicate(int socket_fd) {
   struct stat mine {};
   if (fstat(socket_fd, &mine)) return -1;
-  for (int fd = 0; fd < 1024; ++fd) {
+  for (int fd = 900; fd < 1024; ++fd) {
     if (fd == socket_fd) continue;
     struct stat st {};
     if (fstat(fd, &st)) continue;
@@ -177,7 +186,8 @@ int main() {
     fprintf(stderr, "cannot duplicate the test socket\n");
     return 10;
   }
-  net_route_fd_closed(fd);
+  route_socket_duplicated(fd, dup_fd);
+  route_socket_closed(net_route_socket_id(fd));
   close(fd);
   fixture.addr = htonl(0xc0a80132);
   fixture.mask = htonl(0xffffff00);
@@ -254,9 +264,9 @@ int main() {
 
   // The last subscriber takes the baseline with it: a later first subscriber takes the
   // state it finds, not the one the first one left.
-  net_route_fd_closed(dup_fd);
+  route_socket_closed(net_route_socket_id(dup_fd));
   close(dup_fd);
-  net_route_fd_closed(second);
+  route_socket_closed(net_route_socket_id(second));
   close(second);
   fixture.addr = 0;
   fixture.mask = 0;
