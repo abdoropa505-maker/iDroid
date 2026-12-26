@@ -230,8 +230,11 @@ int main() {
   }
   // The replacement is the guest's file: it must still be open and hold no message.
   unsigned char replacement_data[64];
-  if (fcntl(replacement, F_GETFD) < 0) {
-    fprintf(stderr, "the kernel closed the socket that took its number\n");
+  // The number the kernel held, now the guest's socket: it must still be that socket.
+  struct stat held_st {}, replacement_st {};
+  if (fstat(held, &held_st) || fstat(replacement, &replacement_st) ||
+      held_st.st_dev != replacement_st.st_dev || held_st.st_ino != replacement_st.st_ino) {
+    fprintf(stderr, "the kernel closed or replaced the file that took its number\n");
     return 20;
   }
   pollfd arrived{pair[1], POLLIN, 0};

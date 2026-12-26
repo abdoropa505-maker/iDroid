@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <vector>
 
@@ -418,7 +419,14 @@ void route_socket_opened(int fd) {
 int other_descriptor(int own, int skip) {
   struct stat mine {};
   if (fstat(own, &mine)) return -1;
-  for (int fd = 0; fd < 1024; ++fd) {
+  // The guest's own limit, not an arbitrary 1024: a duplicate past that keeps its
+  // subscription.
+  struct rlimit limit {};
+  int highest = 1024;
+  if (!getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur != RLIM_INFINITY &&
+      limit.rlim_cur <= static_cast<rlim_t>(1 << 20))
+    highest = static_cast<int>(limit.rlim_cur);
+  for (int fd = 0; fd < highest; ++fd) {
     if (fd == own || fd == skip) continue;
     struct stat st {};
     if (fstat(fd, &st)) continue;
@@ -516,32 +524,49 @@ void net_route_changed(const NetworkRoute& route) {
   uint8_t message[112 + 24];
   const size_t len = ifinfo_message(message, sizeof message, info, flags);
   if (!len) return;
+  bool skipped = false;
   for (size_t i = 0; i < kRouteSockets; ++i) {
-    if (g_route_busy[i].load()) continue;  // being registered or retired right now
+    if (!route_slot_hold(i)) {  // being registered or retired right now
+      skipped = true;
+      continue;
+    }
     const int own = g_route_own[i].load() - 1;
-    if (own < 0) continue;
+    if (own < 0) {
+      route_slot_release(i);
+      continue;
+    }
     // Check before duplicating: a number the guest replaced refers to its own file now,
     // and closing a copy of that could release locks the guest holds on it.
     struct stat st {};
     if (fstat(own, &st) || stamp_of(st) != g_route_stamp[i].load()) {
       g_route_own[i] = 0;
       g_route_guest[i] = 0;
+      route_slot_release(i);
       continue;
     }
     // The copy pins the socket through the send: whatever happens to the number after
-    // this, the message goes to the socket that registered.
+    // this, the message goes to the socket that registered. The slot is held, so the
+    // last-close scan cannot take this copy for a guest duplicate.
     const int copy = dup(own);
-    if (copy < 0) continue;
+    if (copy < 0) {
+      route_slot_release(i);
+      continue;
+    }
     struct stat copy_st {};
     if (fstat(copy, &copy_st) || stamp_of(copy_st) != g_route_stamp[i].load()) {
       close(copy);
       g_route_own[i] = 0;
       g_route_guest[i] = 0;
+      route_slot_release(i);
       continue;
     }
     send(copy, message, len, MSG_DONTWAIT | MSG_NOSIGNAL);
     close(copy);
+    route_slot_release(i);
   }
+  // A subscriber that was mid-change missed this one: the next sample sends again rather
+  // than leaving it with a state it never heard about.
+  if (skipped) g_route_notified_set = false;
 }
 
 namespace {

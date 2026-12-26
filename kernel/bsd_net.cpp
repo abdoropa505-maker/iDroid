@@ -62,6 +62,7 @@ namespace idroid { extern char g_exe_path[1024]; }
 namespace idroid::trap {
 bool net_route_fd(int fd);
 __attribute__((weak)) void net_route_changed(const NetworkRoute& route);
+__attribute__((weak)) void route_socket_opened(int fd);
 __attribute__((weak)) bool route_sockets_open();
 bool net_lo_reconnect(int fd);
 bool net_ctl_fd(int fd);
@@ -1096,6 +1097,7 @@ Sys open_route_socket(int type) {
   set_local_dgram(fd, true);
   meta_install_fresh(fd, false);
   g_has_routes = true;
+  if (route_socket_opened) route_socket_opened(fd);
   return Sys::ok(fd);
 }
 
@@ -5317,6 +5319,14 @@ int carplay_socket_alias(int closing, dev_t dev, ino_t ino) {
     if (!fstat(fd, &st) && st.st_dev == dev && st.st_ino == ino) return fd;
   }
   return -1;
+}
+
+// A guest's PF_ROUTE socket is a subscriber in its own right, so opening one starts the
+// monitor that NECP clients otherwise start. Defined outside the anonymous namespace: an
+// internal symbol is dropped and the guest's weak reference stays null.
+void net_route_socket_registered() {
+  std::lock_guard<std::mutex> lock(g_necp_lock);
+  start_route_watch();
 }
 
 bool net_route_fd(int fd) {
