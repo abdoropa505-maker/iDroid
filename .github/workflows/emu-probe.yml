@@ -25,6 +25,12 @@ jobs:
           curl -sSL -o idroid-beta.apk https://github.com/tiann/iDroid/releases/download/beta/iDroid-beta.apk
           ls -l idroid-beta.apk
           unzip -l idroid-beta.apk | grep -oE 'lib/[a-z0-9_-]+/' | sort | uniq -c
+      - name: Make /dev/kvm usable by the runner user
+        run: |
+          ls -l /dev/kvm
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm && echo "kvm is readable and writable"
       - name: Boot the emulator, report its GPU, try to install
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -32,7 +38,8 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on
           script: |
             set +e
             echo "== abilist: $(adb shell getprop ro.product.cpu.abilist)"
