@@ -4121,7 +4121,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
           char gpth[1024];
           memcpy(gpth, raw_open, open_len);
           gpth[open_len] = 0;
-          if (path::resolve(gpth, !(oflag & (d::O_NOFOLLOW_ | d::O_SYMLINK_)), hp) == 0) {
+          // O_NOFOLLOW_ANY refuses a link anywhere in the path, as open(2) itself does
+          // through the resolver's no_link_anywhere.
+          if (path::resolve(gpth, !(oflag & (d::O_NOFOLLOW_ | d::O_SYMLINK_)), hp, nullptr, nullptr,
+                            (oflag & d::O_NOFOLLOW_ANY_) != 0) == 0) {
             int lflags = d::open_flags_to_linux(oflag, hp);
             if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
             int nfd = trap::spawn_open(hp, lflags, mode);
