@@ -525,7 +525,7 @@ int clone_entry(char* src, char* dst, bool own, bool copy_acl, CloneScratch& scr
     if (n < 0) return d::err(errno);
     target[n] = 0;
     if (symlink(target, dst) != 0) return d::err(errno);
-    d::set_guest_mode(dst, -1, guest.st_mode & 07777, false);
+    d::set_guest_mode_pinned(dst, guest.st_mode & 07777, false);
   } else if (S_ISDIR(st.st_mode)) {
     if (depth > 64) return d::ELOOP_;
     if (mkdir(dst, (st.st_mode & 07777) | 0700) != 0) return d::err(errno);
@@ -668,7 +668,7 @@ int clone_entry(char* src, char* dst, bool own, bool copy_acl, CloneScratch& scr
     }
     // The copy was made through the host, under the caller's umask; a clone keeps the
     // source's mode whatever the umask, so it is set, not compared with what was asked for.
-    d::set_guest_mode(dst, -1, guest.st_mode & 07777, false);
+    d::set_guest_mode_pinned(dst, guest.st_mode & 07777, false);
     uint32_t fl = d::get_guest_flags(src, -1, false);
     if (d::g_macos_ssv) fl &= ~d::UF_TRACKED_;  // A copy has no claim on the source's versions.
     if (fl) d::set_guest_flags(dst, -1, fl, false);
@@ -2922,6 +2922,25 @@ static int chmod_denied(const struct stat& st) {
   return cr.euid != 0 && st.st_uid != cr.euid ? d::EPERM_ : 0;
 }
 
+// The file a chmod names, held open: the check and the change then see one object. A name
+// can become a symbolic link in between, and chmod follows it as the host does.
+struct PinnedFile {
+  int fd = -1;
+  char link[64] = {};
+  PinnedFile(const char* hp, bool follow) {
+    if (!follow || !hp) return;
+    fd = open(hp, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) path::format_proc_self_fd(link, sizeof link, fd);
+  }
+  ~PinnedFile() { if (fd >= 0) close(fd); }
+  const char* name(const char* hp) const { return fd >= 0 ? link : hp; }
+  // fstat of the pinned object, or of the name where there is nothing to pin (a link's own mode).
+  int stat_now(const char* hp, bool follow, struct stat* st) {
+    if (fd >= 0) return fstat(fd, st);
+    return follow ? stat(hp, st) : lstat(hp, st);
+  }
+};
+
 // fchmod_extended(fd, uid, gid, mode, xsecurity): the owner, the mode and the ACL of a
 // descriptor in one call, as chmod_extended() does for a path. An id of -1 or of kAuthIdNone
 // (libSystem's "no id"), or a mode of -1, leaves it alone, and so does an `acl` of null (a
@@ -3141,7 +3160,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           return true;
         }
       }
-      if ((want & 0700) != 0700) d::set_guest_mode(hp, -1, want);
+      if ((want & 0700) != 0700) d::set_guest_mode_pinned(hp, want);
       d::set_owner(hp, -1, proc::cred().euid, proc::cred().egid, true, true);
       event_created(hp);
       *out = Sys::ok();
@@ -3327,10 +3346,13 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       struct stat dst;
       if (as_dir && stat(hp, &dst) == 0 && !S_ISDIR(dst.st_mode)) { *out = Sys::fail(d::ENOTDIR_); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
-      if ((follow ? stat(hp, &dst) : lstat(hp, &dst)) != 0) { *out = Sys::fail(d::err(errno)); return true; }
-      d::apply_guest_mode(dst, hp, -1, follow);
+      PinnedFile pin(hp, follow);
+      if (follow && pin.fd < 0) { *out = Sys::fail(d::err(errno)); return true; }
+      if (pin.stat_now(hp, follow, &dst) != 0) { *out = Sys::fail(d::err(errno)); return true; }
+      if (follow && S_ISLNK(dst.st_mode)) { *out = Sys::fail(d::ELOOP_); return true; }
+      d::apply_guest_mode(dst, pin.name(hp), -1, follow);
       if (const int denied = chmod_denied(dst)) { *out = Sys::fail(denied); return true; }
-      int r = d::set_guest_mode(hp, -1, static_cast<uint32_t>(a[isat ? 2 : 1]), follow);
+      int r = d::set_guest_mode(pin.name(hp), -1, static_cast<uint32_t>(a[isat ? 2 : 1]), follow);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }

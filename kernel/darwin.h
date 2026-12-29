@@ -129,6 +129,12 @@ int32_t dev_from_linux(uint64_t dev);
 // owner access added, and the guest's own mode lives in the xattr user.idroid.mode.
 // Either a host path (lchmod semantics when !follow) or an fd.
 int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow = true);
+
+// set_guest_mode() by name is a check followed by a change, both on a path: a guest that
+// owns the name can put a symbolic link there between them and the change lands on another
+// file (chmod follows it as the host does, so the target may even be outside the root).
+// This pins the object first and changes the pinned one. 0 or a Darwin errno.
+int set_guest_mode_pinned(const char* host_path, uint32_t mode, bool follow = true);
 // Puts the guest's mode into a host stat result (owner/mode lookups can be skipped when unneeded).
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow = true,
                       bool need_owner = true, bool need_mode = true);

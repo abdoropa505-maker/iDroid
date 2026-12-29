@@ -161,6 +161,29 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow) {
   return 0;
 }
 
+int set_guest_mode_pinned(const char* host_path, uint32_t mode, bool follow) {
+  // A link's own mode is kept in shm, not on a file: nothing to pin.
+  if (!host_path || !follow) return set_guest_mode(host_path, -1, mode, follow);
+  int fd = open(host_path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return err(errno);
+  struct ::stat st;
+  if (fstat(fd, &st) != 0) {
+    int e = err(errno);
+    close(fd);
+    return e;
+  }
+  if (S_ISLNK(st.st_mode)) {  // the name became a link after it was resolved
+    close(fd);
+    return ELOOP_;
+  }
+  // /proc/self/fd/N names the object the descriptor holds, whatever happens to the name.
+  char link[64];
+  path::format_proc_self_fd(link, sizeof link, fd);
+  int r = set_guest_mode(link, -1, mode, true);
+  close(fd);
+  return r;
+}
+
 constexpr const char* kOwnerAttr = "user.idroid.owner";
 constexpr const char* kFlagsAttr = "user.idroid.flags";
 constexpr const char* kDocumentAttr = "user.idroid.docid";

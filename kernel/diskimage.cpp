@@ -424,7 +424,7 @@ const char* g_fwprep = nullptr;
   }
   if (mkdir(volumes, 0755) == 0) {
     chmod(volumes, 0755);
-    d::set_guest_mode(volumes, -1, 0755);
+    d::set_guest_mode_pinned(volumes, 0755);
   }
   char staging[path::kMax];
   snprintf(staging, sizeof staging, "%s/%s%d", volumes, kAttachPrefix, static_cast<int>(getpid()));
