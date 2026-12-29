@@ -2914,6 +2914,14 @@ int32_t volume_dev(int fd) {
   return volume_dev(host_path);
 }
 
+// chmod(2) changes a file's mode for its owner and for root, and for no one else: XNU
+// authorizes it as vnode_authorize(VWRITE_OWNER), which here is the guest owner that
+// apply_guest_mode reports, not the shared host uid. 0 or EPERM.
+static int chmod_denied(const struct stat& st) {
+  const proc::Cred& cr = proc::cred();
+  return cr.euid != 0 && st.st_uid != cr.euid ? d::EPERM_ : 0;
+}
+
 // fchmod_extended(fd, uid, gid, mode, xsecurity): the owner, the mode and the ACL of a
 // descriptor in one call, as chmod_extended() does for a path. An id of -1 or of kAuthIdNone
 // (libSystem's "no id"), or a mode of -1, leaves it alone, and so does an `acl` of null (a
@@ -2934,6 +2942,9 @@ int fchmod_extended(int held, uint32_t uid, uint32_t gid, int32_t mode, const vo
   AttrHold attr_hold(st);
   d::apply_guest_mode(st, file, -1);
   const proc::Cred& cr = proc::cred();
+  // The mode is the owner's and root's to change, as the ids below are: without this a
+  // caller that owns nothing still set a set-ID bit on a file whose owner it is not.
+  if (mode != -1 && chmod_denied(st)) return d::EPERM_;
   // As fchown()'s and setattrlist's: the owner is the superuser's to move, and the group is
   // the owner's to move, to one of its own.
   if (uid != 0xffffffffu && uid != st.st_uid && cr.euid != 0) return d::EPERM_;
@@ -3316,12 +3327,19 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       struct stat dst;
       if (as_dir && stat(hp, &dst) == 0 && !S_ISDIR(dst.st_mode)) { *out = Sys::fail(d::ENOTDIR_); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
+      if ((follow ? stat(hp, &dst) : lstat(hp, &dst)) != 0) { *out = Sys::fail(d::err(errno)); return true; }
+      d::apply_guest_mode(dst, hp, -1, follow);
+      if (const int denied = chmod_denied(dst)) { *out = Sys::fail(denied); return true; }
       int r = d::set_guest_mode(hp, -1, static_cast<uint32_t>(a[isat ? 2 : 1]), follow);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }
     case B_fchmod: {
       if (sandbox::fd_denied(static_cast<int>(a[0]), true)) { *out = Sys::fail(d::EPERM_); return true; }
+      struct stat dst;
+      if (fstat(static_cast<int>(a[0]), &dst) != 0) { *out = Sys::fail(d::err(errno)); return true; }
+      d::apply_guest_mode(dst, nullptr, static_cast<int>(a[0]));
+      if (const int denied = chmod_denied(dst)) { *out = Sys::fail(denied); return true; }
       int r = d::set_guest_mode(nullptr, static_cast<int>(a[0]), static_cast<uint32_t>(a[1]));
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
