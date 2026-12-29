@@ -53,14 +53,26 @@ jobs:
             adb install -r idroid-beta.apk
             echo "install exit=$?"
             echo "== packages:"; adb shell pm list packages | grep -i -E 'idroid|tiann' || echo "(none)"
-            echo "== screenshot:"
-            adb exec-out screencap -p > after-launch.png; ls -l after-launch.png
+            echo "== resolve activity:"
+            adb shell cmd package resolve-activity --brief dev.idroid.panel | tail -2
+            echo "== launch:"
+            adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief dev.idroid.panel | tail -1 | tr -d '\r')" || adb shell monkey -p dev.idroid.panel -c android.intent.category.LAUNCHER 1
+            sleep 45
+            echo "== resumed activity:"; adb shell dumpsys activity activities | grep -i -E 'mResumedActivity|topResumedActivity' | head -3
+            adb exec-out screencap -p > shot-1.png; ls -l shot-1.png
+            sleep 75
+            adb exec-out screencap -p > shot-2.png; ls -l shot-2.png
+            echo "== logcat:"
+            adb logcat -d -t 1500 > logcat.txt
+            grep -iE "idroid|ikernel|FATAL|AndroidRuntime|UnsatisfiedLink" logcat.txt | tail -40 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: x86_64-emulator
           path: |
-            after-launch.png
+            shot-1.png
+            shot-2.png
+            logcat.txt
           if-no-files-found: warn
 
   arm64-linux:
