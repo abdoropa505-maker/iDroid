@@ -1,0 +1,89 @@
+# Probe: can an Android emulator on GitHub Actions run iDroid and show its home screen?
+# Answers three things with logs: the emulator's GPU, whether the arm64-only APK installs,
+# and whether an arm64 Linux runner can run the emulator at all.
+name: emu-probe
+
+on:
+  push:
+    branches: [emu-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  x86_64-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Host and KVM
+        run: |
+          uname -m; nproc; free -g | head -2; df -h / | tail -1
+          ls -l /dev/kvm || echo "NO /dev/kvm"
+      - name: Fetch the beta APK and list its ABIs
+        run: |
+          curl -sSL -o idroid-beta.apk https://github.com/tiann/iDroid/releases/download/beta/iDroid-beta.apk
+          ls -l idroid-beta.apk
+          unzip -l idroid-beta.apk | grep -oE 'lib/[a-z0-9_-]+/' | sort | uniq -c
+      - name: Boot the emulator, report its GPU, try to install
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            set +e
+            echo "== abilist: $(adb shell getprop ro.product.cpu.abilist)"
+            echo "== board: $(adb shell getprop ro.board.platform) / $(adb shell getprop ro.hardware)"
+            echo "== egl: $(adb shell getprop ro.hardware.egl) / vulkan: $(adb shell getprop ro.hardware.vulkan)"
+            echo "== surfaceflinger:"
+            adb shell dumpsys SurfaceFlinger | grep -i -m5 -E 'GLES|Vulkan|renderer' || true
+            echo "== vulkaninfo-ish:"
+            adb shell cmd gpu vkjson 2>/dev/null | head -20 || true
+            echo "== install:"
+            adb install -r idroid-beta.apk
+            echo "install exit=$?"
+            echo "== packages:"; adb shell pm list packages | grep -i -E 'idroid|tiann' || echo "(none)"
+            echo "== screenshot:"
+            adb exec-out screencap -p > after-launch.png; ls -l after-launch.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x86_64-emulator
+          path: |
+            after-launch.png
+          if-no-files-found: warn
+
+  arm64-linux:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Host
+        run: |
+          uname -m; nproc; free -g | head -2; df -h / | tail -1
+          ls -l /dev/kvm || echo "NO /dev/kvm"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Is there an emulator for linux/aarch64?
+        run: |
+          set +e
+          SDK=$HOME/android-sdk
+          mkdir -p "$SDK/cmdline-tools"
+          curl -sSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q /tmp/tools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest" 2>/dev/null
+          export PATH="$SDK/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_HOME="$SDK"
+          echo "== sdkmanager runs?"
+          sdkmanager --version || echo "sdkmanager exit=$?"
+          echo "== emulator package, as the SDK itself describes it:"
+          sdkmanager --list 2>&1 | grep -E '^ *emulator|emulator ' | head -10
+          echo "== try to install it:"
+          yes | sdkmanager --install "emulator" 2>&1 | tail -20
+          echo "install exit=$?"
+          echo "== what landed:"
+          ls -l "$SDK/emulator" 2>/dev/null | head -5 || echo "(no emulator directory)"
