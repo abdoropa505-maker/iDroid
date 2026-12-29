@@ -93,7 +93,7 @@ namespace wifi { bool is_internal_fd(int) { return false; } }
 namespace path {
 constexpr size_t kMax = 4096;
 int resolutions = 0;
-int resolve(const char*, bool, char*) { ++resolutions; return -1; }
+int resolve(const char*, bool, char*, char*, const char*, bool) { ++resolutions; return -1; }
 bool has_nofollow_prefix(const char*) { return false; }
 int chdir(const char* p) { return ::chdir(p); }
 const char* process_cwd() { return "."; }
