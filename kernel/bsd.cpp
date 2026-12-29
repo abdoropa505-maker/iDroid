@@ -5827,18 +5827,26 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int fd = -1;
       int err = d::ENOENT_;
       bool stale = true;
+      // A cached pathname whose ancestor has since become a link is as stale as one that is
+      // gone: the inode is looked up again below and every candidate is resolved with the same
+      // no_link_anywhere, so a link in the path it finds is still refused. The rejected path is
+      // not handed back as the hint it is looked up from.
+      bool link_rejected = false;
       const bool cached = !root && lookup_inode_path(fsid, ino, guest, sizeof guest);
       if (root) {
         fd = try_open(root, &err, &stale);
       } else if (cached) {
         fd = try_open(guest, &err, &stale);
+        if (fd < 0 && err == d::ELOOP_) stale = link_rejected = true;
         if (fd < 0 && stale && lookup_local_inode_path(fsid, ino, local, sizeof local) &&
             strcmp(local, guest) != 0) {
           fd = try_open(local, &err, &stale);
+          if (fd < 0 && err == d::ELOOP_) stale = link_rejected = true;
         }
       }
       if (!root && fd < 0 && stale) {
-        if (find_inode_path(fsid, ino, guest, sizeof guest, cached ? guest : nullptr)) {
+        if (find_inode_path(fsid, ino, guest, sizeof guest,
+                            cached && !link_rejected ? guest : nullptr)) {
           fd = try_open(guest, &err, &stale);
         } else {
           ILOG(kMissing, "openbyid_np dev %#x ino %llu: not seen", fsid, (unsigned long long)ino);
