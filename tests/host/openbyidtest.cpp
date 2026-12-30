@@ -134,5 +134,29 @@ int main() {
   expect("a link where the directory was is not followed to find the file", result(r2) < 0, 1);
   if (!r2.err) close(static_cast<int>(r2.v0));
 
+  // O_NOFOLLOW_ANY refuses a link in an intermediate component, which plain O_NOFOLLOW leaves to
+  // the resolver: the same path opens when the flag is absent.
+  const std::string base3 = std::string(path::root()) + "/aa";
+  make_dirs(base3 + "/real");
+  {
+    FILE* f = fopen((base3 + "/real/file").c_str(), "w");
+    if (!f) {
+      perror("fopen aa/real/file");
+      return 1;
+    }
+    fwrite(payload, 1, sizeof payload, f);
+    fclose(f);
+  }
+  if (symlink("real", (base3 + "/link").c_str()) != 0) {
+    perror("symlink aa/link");
+    return 1;
+  }
+  const uint64_t g3 = guest_pages(4096);
+  expect("open with O_NOFOLLOW_ANY refuses a link in an intermediate component",
+         result(call(B_open, put_text(g3, "/aa/link/file"), O_RDONLY | darwin::O_NOFOLLOW_ANY_, 0)) < 0, 1);
+  const long long plain = result(call(B_open, put_text(g3, "/aa/link/file"), O_RDONLY, 0));
+  expect("open without it follows the same link", plain >= 0, 1);
+  if (plain >= 0) close(static_cast<int>(plain));
+
   return finish();
 }
