@@ -987,8 +987,6 @@ inline int32_t ref_key_method(int32_t keybag_handle, const uint8_t* in, size_t i
     return kReturnSuccess;
   }
 
-  if (unsupported_op)
-    unsupported_op->assign(reinterpret_cast<const char*>(op_str.data), op_str.len);
   return kReturnUnsupported;
 }
 
