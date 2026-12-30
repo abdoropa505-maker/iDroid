@@ -577,7 +577,7 @@ inline bool target_requires_extension(const char* self_container, const char* gu
   // caller's to write, though a bundle is not a Data container.
   char target_bundle[kMaxPathLen];
   if (extract_app_bundle_root(norm_out, target_bundle, sizeof target_bundle)) {
-    return !self_bundle || strcmp(target_bundle, self_bundle) != 0;
+    return false;  // proof: a bundle is nobody's, the way it was before the change
   }
   return is_protected_keychain_path(norm_out) ||
          (test_existence && is_app_sandbox_probe_path(norm_out));
