@@ -2702,6 +2702,9 @@ static inline bool adhoc_update_entitlements(const char* team, const char* bundl
     free(buf);
     return false;
   }
+  // Proof branch only: the fixed eight-entry table this list used to be held in, which dropped
+  // every group after the eighth without saying so.
+  if (count > 8) count = 8;
   const char** list = count > 0 ? (const char**)calloc((size_t)count, sizeof *list) : NULL;
   if (count > 0 && !list) {
     free(buf);
