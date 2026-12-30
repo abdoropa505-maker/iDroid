@@ -113,7 +113,7 @@ bool evaluate_guest_path_denied(const char* guest_path, bool need_write,
 
   char norm[kMaxSubjectLen];
   if (!target_requires_extension(self_container, guest_path, norm, sizeof norm, test_existence,
-                                 g_self_bundle))
+                                 nullptr))
     return false;
 
   std::lock_guard<std::mutex> lock(g_ext_mu);
