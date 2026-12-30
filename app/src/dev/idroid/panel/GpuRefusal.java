@@ -51,7 +51,6 @@ final class GpuRefusal {
             }
         }
         if (refused != null && !refused.isEmpty()) return refused;
-        if (floor != null) return floor;
         if (noDevice) return "the driver found no graphics device";
         return null;
     }
