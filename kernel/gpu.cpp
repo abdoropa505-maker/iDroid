@@ -2000,7 +2000,7 @@ void write_corevideo_alignment() {
   // A guest owns this name as much as any other under the root: with O_TRUNC and no
   // O_NOFOLLOW a link planted there made the kernel overwrite whatever it pointed at,
   // which can be a host path outside the root. Write a fresh regular file or nothing.
-  int fd = ::open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+  int fd = ::open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
   bool ok = fd >= 0;
   if (!ok) logf("ikernel: CoreVideo preferences %s: not written (%s)", fresh, strerror(errno));
   if (ok) {

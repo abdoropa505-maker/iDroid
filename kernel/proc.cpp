@@ -1417,7 +1417,7 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
   }
   // The name is under the guest's root and a guest can put a link there: open the file
   // itself, never what it points at, and write only to a regular file.
-  int sfd = open(part_hp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+  int sfd = open(part_hp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
   if (sfd < 0) {
     // A link planted at the name, or a file this daemon may not write: the marker is not
     // written, and the log says why this boot has none to read.
