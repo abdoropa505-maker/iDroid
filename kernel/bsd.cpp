@@ -566,7 +566,9 @@ bool needs_write(int flags) {
 // The guest's mode can be narrower than the host owner's. Only check
 // virtualized regular files, using the opened inode, not a mutable name. The file's group
 // is the caller's when it is gid or one of cr's groups (proc::in_group), as for access().
-int write_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cred& cr) {
+// `wanted` is the bit asked of that class: 4 to read, 2 to write, 1 to execute.
+int mode_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cred& cr,
+                uint16_t wanted) {
   if (!uid) return 0;
   uint16_t mode;
   ssize_t n = fd >= 0 ? fgetxattr(fd, d::kModeAttr, &mode, sizeof mode)
@@ -579,10 +581,14 @@ int write_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cre
   struct stat st;
   if ((fd >= 0 ? fstat(fd, &st) : stat(path, &st)) < 0) return errno;
   if (!S_ISREG(st.st_mode)) return 0;
-  if (unreadable) return (st.st_mode & 0600) == 0200 ? 0 : EACCES;
+  if (unreadable) return (wanted == 2 && (st.st_mode & 0600) == 0200) ? 0 : EACCES;
   d::apply_guest_mode(st, path, fd, true, true, false);
   int shift = uid == st.st_uid ? 6 : proc::in_group(cr, st.st_gid, gid) ? 3 : 0;
-  return (mode & (2 << shift)) ? 0 : EACCES;
+  return (mode & (wanted << shift)) ? 0 : EACCES;
+}
+
+int write_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cred& cr) {
+  return mode_denied(path, fd, uid, gid, cr, 2);
 }
 
 // Only one slot left. Keep the O_PATH reference in a private file
@@ -679,7 +685,20 @@ int checked_write_open(const char* name, int flags, mode_t mode, bool& created) 
       may_block_fifo = stat(name, &st) == 0 && S_ISFIFO(st.st_mode);
     }
     threads::BlockingGuard bg(may_block_fifo);
-    return open_telling(name, flags, mode, created);
+    int fd = open_telling(name, flags, mode, created);
+    // A read is answered by the guest's mode too. The record can be narrower than the host
+    // owner bits every guest process shares (set_guest_mode), and access(2) already answers by
+    // it, so open must not be the way around it. The descriptor is the inode that was opened,
+    // and a process the sandbox already exempts keeps its reads.
+    if (fd >= 0 && !needs_write(flags) && !(flags & O_PATH) &&
+        !proc::sandbox_bypass_of_pid(proc::self_pid())) {
+      if (int e = mode_denied(name, fd, cr.euid, cr.egid, cr, 4)) {
+        close(fd);
+        errno = e;
+        return -1;
+      }
+    }
+    return fd;
   }
   int pinned;
   int reopen = flags & ~(O_CREAT | O_EXCL | O_NOFOLLOW);
