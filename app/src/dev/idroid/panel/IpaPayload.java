@@ -100,7 +100,7 @@ final class IpaPayload {
                 || exe.indexOf('/') >= 0 || exe.indexOf('\0') >= 0)
             return NO_NAMES;
         if (!isRegularFileNoFollow(new File(app, exe).toPath())) return NO_EXECUTABLE;
-        return executable(new File(app, exe));
+        return null;
     }
 
     /**
