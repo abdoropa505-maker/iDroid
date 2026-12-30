@@ -155,6 +155,7 @@ EXPECTED_HOST_ORDER = [
     "qosnicetest",
     "pthreadcanceltest",
     "stacklayouttest",
+    "modeopentest",
     "workqtest",
     "locktest",
 ]
