@@ -24,14 +24,14 @@ def method(signature: str) -> str:
 HARNESS = """
 public class Pin {
     static final int LOCK_TASK_MODE_NONE = 0;
-    boolean resumed = true, pinAttemptedThisVisit;
+    boolean resumed = true, pinAttemptedThisVisit, unpinnedThisVisit, pinnedNow;
     int asked, toasts;
     RuntimeException refusal;
     boolean hasWindowFocus() { return true; }
     boolean isFinishing() { return false; }
     boolean isInPictureInPictureMode() { return false; }
     boolean wantsScreenPin() { return true; }
-    boolean isScreenPinned() { return false; }
+    boolean isScreenPinned() { return pinnedNow; }
     void unpinIfPinned() {}
     void startLockTask() { ++asked; if (refusal != null) throw refusal; }
     static void log(String text, Throwable e) {}
@@ -63,6 +63,22 @@ public class Pin {
         check(pinned.asked == 1, "the first attempt is made");
         pinned.maybePinScreen();
         check(pinned.asked == 1, "a pin that worked is not asked again");
+        // The user's own unpin is the visit's, and a pin again clears it.
+        Pin off = new Pin();
+        off.pinnedNow = true;
+        off.toggleScreenPin();
+        check(off.unpinnedThisVisit, "the user's unpin is remembered for the visit");
+        off.pinnedNow = false;
+        off.toggleScreenPin();
+        check(!off.unpinnedThisVisit, "pinning again clears it");
+        // A restored visit: this process keeps its attempt, another process attempts again,
+        // unless the visit ended with the user's unpin.
+        check(restorePinAttempted(true, true, 7L, 7L, false), "same process keeps the attempt");
+        check(!restorePinAttempted(true, true, 6L, 7L, false), "another process attempts again");
+        check(restorePinAttempted(true, true, 6L, 7L, true),
+                "a visit the user unpinned stays unpinned across process death");
+        check(!restorePinAttempted(true, false, 6L, 7L, true), "nothing restores an attempt never made");
+        check(!restorePinAttempted(false, true, 7L, 7L, true), "no bundle, no attempt");
     }
 }
 """
@@ -70,7 +86,8 @@ public class Pin {
 
 class ScreenPin(unittest.TestCase):
     def test_refusal_does_not_end_the_app(self) -> None:
-        body = method("private void maybePinScreen()") + "\n" + method("void toggleScreenPin()")
+        body = (method("private void maybePinScreen()") + "\n" + method("void toggleScreenPin()") + "\n"
+                + method("static boolean restorePinAttempted("))
         body = body.replace("android.util.Log.w(\"iDroid\", ", "log(")
         body, shown = re.subn(r"android\.widget\.Toast\.makeText\(.*?\)\.show\(\);", "toast();", body,
                               flags=re.S)
