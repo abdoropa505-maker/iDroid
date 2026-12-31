@@ -514,11 +514,14 @@ int main() {
   remove(path);
   remove(payload);
 
+  // Before the count, or its failures are printed and then walked past: a check that cannot fail
+  // the run is not a check.
+  test_siri_entitlement();
+
   if (failures) {
     printf("%d checks failed\n", failures);
     return 1;
   }
-  test_siri_entitlement();
   printf("done\n");
   return 0;
 }
