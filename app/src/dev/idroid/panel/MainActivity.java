@@ -257,7 +257,6 @@ public class MainActivity extends Activity {
     private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
     private static java.lang.ref.WeakReference<MainActivity> visible;
     /** Names this process in a saved bundle: a bundle outlives the process that wrote it. */
-    private static final long PROCESS = new java.util.Random().nextLong();
 
     /** The panel that is on screen or was last; null without one. */
     static MainActivity shown() {
@@ -470,9 +469,7 @@ public class MainActivity extends Activity {
         // ended with the user's unpin: a process killed behind the lock screen comes back to a
         // panel Android no longer pins, and pinning it again would undo what the user did.
         pinAttemptedThisVisit = restorePinAttempted(savedInstanceState != null,
-                savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted"),
-                savedInstanceState == null ? 0 : savedInstanceState.getLong("pin_process", 0), PROCESS,
-                savedInstanceState != null && savedInstanceState.getBoolean("pin_unpinned"));
+                savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted"));
         unpinnedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_unpinned");
         if (WatchActivity.companion && (!WatchActivity.available(this) || Setup.needed(this))) {
             finish();
@@ -1102,13 +1099,13 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Whether a restored activity keeps this visit's pin attempt. Same process: the bundle is this
-     * visit's, so keep it. Another process: the pin died with it and is attempted again, unless the
-     * visit ended unpinned, in which case the attempt stays spent and nothing pins itself.
+     * Whether a restored activity keeps this visit's pin attempt. The attempt belongs to the visit,
+     * and only {@link #onUserLeaveHint()} ends a visit, so a bundle written in the same visit keeps
+     * it whichever process restores it: a process killed behind the keyguard comes back to a panel
+     * Android no longer pins, and pinning it again would undo what the user did.
      */
-    static boolean restorePinAttempted(boolean saved, boolean attempted, long savedProcess, long process,
-            boolean unpinned) {
-        return saved && attempted && (savedProcess == process || unpinned);
+    static boolean restorePinAttempted(boolean saved, boolean attempted) {
+        return saved && attempted;
     }
 
     private boolean wantsScreenPin() {
@@ -1161,6 +1158,8 @@ public class MainActivity extends Activity {
         }
         try {
             startLockTask();
+            // Android took it: a cancelled confirmation and the focus coming back must not ask again.
+            pinAttemptedThisVisit = true;
             unpinnedThisVisit = false;
         } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
             android.util.Log.w("iDroid", "startLockTask unavailable", e);
@@ -1693,7 +1692,6 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putBoolean("pin_attempted", pinAttemptedThisVisit);
         out.putBoolean("pin_unpinned", unpinnedThisVisit);
-        out.putLong("pin_process", PROCESS);
         out.putBoolean("pending_quick_actions", pendingQuickActions || recreatePendingQuickActions);
         if (openedSize != null) out.putParcelable("desktop_opened_size", openedSize);
         out.putInt("desktop_opened_display", openedDisplay);

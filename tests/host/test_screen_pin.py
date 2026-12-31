@@ -57,6 +57,29 @@ public class Pin {
             p.toggleScreenPin();
             check(p.asked == 3 && p.toasts == 1, "the button says it cannot");
         }
+        // A refusal is retried, and the retry Android takes ends the asking for this visit.
+        Pin retried = new Pin();
+        retried.refusal = refusals[0];
+        retried.maybePinScreen();
+        check(retried.asked == 1, "asked at focus");
+        retried.refusal = null;
+        retried.maybePinScreen();
+        check(retried.asked == 2, "a refusal is retried");
+        retried.maybePinScreen();
+        check(retried.asked == 2, "the retry Android took ends the visit's asking");
+
+        // A manual Pin that Android took spends the visit's attempt, so cancelling the system
+        // confirmation and returning focus while still unpinned does not ask again.
+        Pin manual = new Pin();
+        manual.refusal = refusals[1];
+        manual.maybePinScreen();
+        check(manual.asked == 1, "the automatic request was refused");
+        manual.refusal = null;
+        manual.toggleScreenPin();
+        check(manual.asked == 2 && !manual.unpinnedThisVisit, "the manual request was taken");
+        manual.maybePinScreen();
+        check(manual.asked == 2, "focus returning does not ask again after a manual pin");
+
         // A pin that worked does spend it: a later resume does not ask a second time.
         Pin pinned = new Pin();
         pinned.maybePinScreen();
@@ -71,14 +94,12 @@ public class Pin {
         off.pinnedNow = false;
         off.toggleScreenPin();
         check(!off.unpinnedThisVisit, "pinning again clears it");
-        // A restored visit: this process keeps its attempt, another process attempts again,
-        // unless the visit ended with the user's unpin.
-        check(restorePinAttempted(true, true, 7L, 7L, false), "same process keeps the attempt");
-        check(!restorePinAttempted(true, true, 6L, 7L, false), "another process attempts again");
-        check(restorePinAttempted(true, true, 6L, 7L, true),
-                "a visit the user unpinned stays unpinned across process death");
-        check(!restorePinAttempted(true, false, 6L, 7L, true), "nothing restores an attempt never made");
-        check(!restorePinAttempted(false, true, 7L, 7L, true), "no bundle, no attempt");
+        // A restored visit keeps the guard, whichever process wrote the bundle: the user's unpin
+        // and Android's own swipe-and-hold both leave pin_attempted set and pin_unpinned clear, so
+        // the guard cannot hang on that flag.
+        check(restorePinAttempted(true, true), "a restored visit keeps the attempt");
+        check(!restorePinAttempted(true, false), "nothing restores an attempt never made");
+        check(!restorePinAttempted(false, true), "no bundle, no attempt");
     }
 }
 """
