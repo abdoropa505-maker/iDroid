@@ -82,6 +82,7 @@ HOST_TESTS="
   netiftest
   bsdifmibtest
   stattest
+  specialporttest
   bsdproctest
   procstatparsetest
   backlighttest
@@ -287,6 +288,10 @@ if [ -x "$CXX" ]; then
   link_test bsdlocktest    tests/host/bsdlocktest.cpp "$OBJ/bsd_lock.o" "$OBJ/darwin.o"
   link_test bsdmisctest    tests/host/bsdmisctest.cpp kernel/bsd_misc.cpp "$OBJ/darwin.o"
   link_test proclifecycle  -Wl,--wrap=waitid -Wl,--wrap=waitpid -Wl,--wrap=wait4 tests/host/proclifecycle.cpp "$OBJ/path.o" "$OBJ/fileport.o" "$OBJ/kevent.o" "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o" "$OBJ/sysv_sem.o" "$OBJ/sysv_shm.o"
+  link_test specialporttest -Wl,--wrap=waitid -Wl,--wrap=waitpid -Wl,--wrap=wait4 \
+                           tests/host/specialporttest.cpp "$OBJ/path.o" "$OBJ/fileport.o" "$OBJ/kevent.o" \
+                           "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o" \
+                           "$OBJ/sysv_sem.o" "$OBJ/sysv_shm.o"
   link_test procsignaltest -Wl,--wrap=kill,--wrap=fopen,--wrap=clock_gettime tests/host/procsignaltest.cpp "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o"
   link_test airdropenvtest tests/host/airdropenvtest.cpp "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/commpage.o"
   link_test lockreusetest  tests/host/lockreusetest.cpp "$OBJ/counter.o"
@@ -451,6 +456,14 @@ elif ! have_prebuilt_tests; then
 fi
 # Artifacts downloaded from another machine lose their execute bits; restore them before
 # checking which binaries still need to be built locally.
+if [ "$TARGET" = local ] && [ ! -x build/host/specialporttest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -Wl,--wrap=waitid,--wrap=waitpid,--wrap=wait4 \
+    tests/host/specialporttest.cpp kernel/path.cpp kernel/fileport.cpp kernel/kevent.cpp \
+    kernel/commpage.cpp kernel/shm.cpp kernel/counter.cpp kernel/darwin.cpp kernel/log.cpp \
+    kernel/sysv_sem.cpp kernel/sysv_shm.cpp -o build/host/specialporttest
+fi
 if [ "$TARGET" = local ]; then
   for b in build/host/*; do
     [ -f "$b" ] && chmod 755 "$b"
