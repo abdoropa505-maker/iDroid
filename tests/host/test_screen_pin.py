@@ -50,11 +50,19 @@ public class Pin {
             p.refusal = e;
             p.maybePinScreen();
             check(p.asked == 1, "asked at focus");
+            // A refusal is not the visit's one attempt: it was never taken, so the next resume
+            // asks again. It is spent only when Android took the request.
             p.maybePinScreen();
-            check(p.asked == 1, "asked once a visit");
+            check(p.asked == 2, "a refusal does not spend the visit's attempt");
             p.toggleScreenPin();
-            check(p.asked == 2 && p.toasts == 1, "the button says it cannot");
+            check(p.asked == 3 && p.toasts == 1, "the button says it cannot");
         }
+        // A pin that worked does spend it: a later resume does not ask a second time.
+        Pin pinned = new Pin();
+        pinned.maybePinScreen();
+        check(pinned.asked == 1, "the first attempt is made");
+        pinned.maybePinScreen();
+        check(pinned.asked == 1, "a pin that worked is not asked again");
     }
 }
 """
