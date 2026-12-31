@@ -46,6 +46,23 @@ guests ([#5817](https://github.com/tiann/iDroid/issues/5817),
 [#5808](https://github.com/tiann/iDroid/issues/5808)). On the macOS guest, turning Reduce
 Transparency off makes it worse. It is being looked into in #5818.
 
+## Torn or flickering icons on the Adreno 650 and 660
+
+On the Adreno 650 and 660 (Snapdragon 865, 870 and 888) Home Screen icons can tear or flicker,
+and black blocks can appear over them, since v0.13.0. It is reported in
+[#5653](https://github.com/tiann/iDroid/issues/5653),
+[#5834](https://github.com/tiann/iDroid/issues/5834),
+[#5844](https://github.com/tiann/iDroid/issues/5844),
+[#5866](https://github.com/tiann/iDroid/issues/5866),
+[#5963](https://github.com/tiann/iDroid/issues/5963) and
+[#6230](https://github.com/tiann/iDroid/issues/6230), and it is not fixed in
+[v0.15.1](https://github.com/tiann/iDroid/releases/tag/v0.15.1). A fix is in `main` and the
+[`beta` pre-release](https://github.com/tiann/iDroid/releases/tag/beta): it is confirmed on the
+Adreno 650 (Snapdragon 870) and still needs confirmation on the Adreno 660. Choosing **Safe
+(No UBWC)** under **Turnip GPU Mode**, or another driver under **GPU Driver**, in Settings →
+Display and graphics, then restarting iOS, has helped one person each. Add findings to #5866
+rather than opening a new issue.
+
 ## Camera closes on v0.10
 
 If `ikernel.previous.log` shows `cameracaptured` stopping on
