@@ -929,7 +929,7 @@ class SetupActivity : ScreenActivity() {
 
     @Composable
     private fun Download() {
-        val total = FirmwareDownload.status.total
+        val total = FirmwareDownload.status.total.coerceAtLeast(1L)
         Done(
             (seen.have.toFloat() / total).coerceIn(0f, 1f),
             getString(R.string.firmware_progress, Setup.bytes(seen.have), Setup.bytes(total)),

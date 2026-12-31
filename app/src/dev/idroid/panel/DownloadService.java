@@ -107,6 +107,12 @@ public final class DownloadService extends Service {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
         }
+        // The first notification divides by this, and it is built below, before the download
+        // exists. On the first start after the process was killed the field is still 0, so it is
+        // set here from the same read that will build the download: this is the one place where
+        // reading the current device is right, because it is the instant the device is decided.
+        if (running == null && !cleanup && local == null)
+            FirmwareDownload.status.total = Device.current(this).downloadTotal();
         try {
             // Name the manifest's type: some Android 17 phones take a foreground service started
             // without one as of type "none" and refuse it (InvalidForegroundServiceTypeException).
@@ -236,12 +242,13 @@ public final class DownloadService extends Service {
             permille = 0;
             text = Device.current(this).words(getString(R.string.local_install)).toString();
         } else {
-            permille = (int) (s.done * 1000 / s.total);
+            long total = s.total;
+            permille = total > 0 ? (int) (s.done * 1000 / total) : 0;
             if (s.phase == FirmwareDownload.Phase.WAITING && s.metered) text = Setup.waitingForWifi(this);
-            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(s.total));
+            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((s.total - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
