@@ -39,6 +39,8 @@ public final class DownloadService extends Service {
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
     private static boolean cleaning;  // main thread
+    /** The device this run is for: its members, its total, its root. */
+    private volatile Device device;
     // A request sent from the guide, before onStartCommand has been dispatched.
     private static long cleanupRequestedUntil;
     static boolean cleaning() {
@@ -102,6 +104,10 @@ public final class DownloadService extends Service {
         final Uri local = intent == null ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
         if (cleanup) cleanupRequestedUntil = 0;
+        // Pin the device: what is downloaded and whether a root is in place are this device's
+        // files, and Device.current is the app's device now, which a switch changes under a
+        // service that keeps running.
+        final Device pinned = device = Device.current(this);
         // The first foreground notification is built before the worker starts.
         if (running == null) {
             cleaning = cleanup;
@@ -150,9 +156,9 @@ public final class DownloadService extends Service {
                         installing = new FirmwareInstall(this, local);
                         if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
                     } else {
-                        if (!FirmwareDownload.downloaded(this)) d.run();
+                        if (!FirmwareDownload.downloaded(this, pinned)) d.run();
                         else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
-                        if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
+                        if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this, pinned)) {
                             installing = new FirmwareInstall(this);
                             if (!cancelled) installing.run();
                         }
@@ -218,6 +224,16 @@ public final class DownloadService extends Service {
         @Override
         public void run() {
             if (running == null) return;
+            // The app became another device while this ran: the members, the total and the root
+            // are the old device's, and Device.current now points at another home.
+            if (Device.current(DownloadService.this) != device) {
+                Log.w("iDroid", "firmware work stopped: the app became another device");
+                FirmwareDownload download = running;
+                FirmwareInstall install = installing;
+                if (download != null) download.stop();
+                if (install != null) install.stop();
+                return;
+            }
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
             main.postDelayed(this, 1000);
         }

@@ -129,7 +129,7 @@ final class FirmwareDownload {
      * resolves its destination through this: a device switch in Settings while it runs must not
      * move the rest of its bytes to another device's directory.
      */
-    private static File dir(Device device, Context c) {
+    static File dir(Context c, Device device) {
         return new File(device.home(c), "firmware");
     }
 
@@ -221,6 +221,13 @@ final class FirmwareDownload {
         return false;
     }
 
+    /** Whether `device`'s members are all there, whatever device the app is now. */
+    static boolean downloaded(Context c, Device device) {
+        File dir = dir(c, device);
+        for (String m : device.members) if (!file(dir, m).exists()) return false;
+        return true;
+    }
+
     static boolean downloaded(Context c) {
         for (String m : Device.current(c).members) if (!file(c, m).exists()) return false;
         return true;
@@ -258,7 +265,7 @@ final class FirmwareDownload {
     File firmwareDir() {
         if (context == null)
             throw new IllegalStateException("a download built for one member has no firmware directory");
-        return dir(device, context);
+        return dir(context, device);
     }
 
     static void delete(Context c) {
