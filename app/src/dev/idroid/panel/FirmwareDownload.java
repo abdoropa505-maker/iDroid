@@ -59,6 +59,7 @@ final class FirmwareDownload {
     /** What the guide and the notification show; written by the download's thread. */
     static final class Status {
         volatile Phase phase = Phase.IDLE;
+        volatile long total;       // the downloading device's bytes, set once when the download starts
         volatile long done;
         volatile double speed;     // bytes a second, smoothed
         volatile int retryIn;      // seconds, while WAITING
@@ -263,6 +264,7 @@ final class FirmwareDownload {
     static void delete(Context c) {
         for (String m : Device.current(c).members) deleteMember(c, m);
         status.phase = Phase.IDLE;
+        status.total = 0;
         status.done = 0;
     }
 
@@ -318,6 +320,7 @@ final class FirmwareDownload {
 
     /** Downloads what is missing; returns when it is all there, paused, or failed for good. */
     void run() {
+        status.total = device.downloadTotal();
         status.error = null;
         status.noSpace = false;
         status.speed = 0;

@@ -236,12 +236,12 @@ public final class DownloadService extends Service {
             permille = 0;
             text = Device.current(this).words(getString(R.string.local_install)).toString();
         } else {
-            permille = (int) (s.done * 1000 / FirmwareDownload.total(this));
+            permille = (int) (s.done * 1000 / s.total);
             if (s.phase == FirmwareDownload.Phase.WAITING && s.metered) text = Setup.waitingForWifi(this);
-            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.total(this)));
+            else text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(s.total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.total(this) - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((s.total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
