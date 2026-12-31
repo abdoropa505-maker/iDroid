@@ -118,7 +118,7 @@ public final class DownloadService extends Service {
         // set here from the same read that will build the download: this is the one place where
         // reading the current device is right, because it is the instant the device is decided.
         if (running == null && !cleanup && local == null)
-            FirmwareDownload.status.total = Device.current(this).downloadTotal();
+            FirmwareDownload.status.total = pinned.downloadTotal();
         try {
             // Name the manifest's type: some Android 17 phones take a foreground service started
             // without one as of type "none" and refuse it (InvalidForegroundServiceTypeException).
@@ -153,13 +153,13 @@ public final class DownloadService extends Service {
                         int notice = clearStaging(intent.getStringExtra("model"));
                         main.post(() -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show());
                     } else if (local != null) {
-                        installing = new FirmwareInstall(this, local);
+                        installing = new FirmwareInstall(this, local, pinned);
                         if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
                     } else {
                         if (!FirmwareDownload.downloaded(this, pinned)) d.run();
                         else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
                         if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this, pinned)) {
-                            installing = new FirmwareInstall(this);
+                            installing = new FirmwareInstall(this, pinned);
                             if (!cancelled) installing.run();
                         }
                     }
