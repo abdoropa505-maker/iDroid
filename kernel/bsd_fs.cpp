@@ -2199,10 +2199,110 @@ void reset_volume_uuid_cache_after_fork() {
   for (CachedVolUuid& e : g_vol_uuid_cache) e = {};
 }
 
+namespace {
+// The guest owner of a socket or a FIFO this kernel made, by (device, inode, type): Linux keeps
+// no user xattr on those nodes, so the record is here instead. It lives in the shared arena
+// because every guest is its own process, and it is locked with shm::Lock, which takes over from
+// a holder that died instead of leaving every other process waiting for it.
+constexpr size_t kCreatorSlots = 1024;
+struct CreatorRecord {
+  uint64_t dev;
+  uint64_t ino;
+  uint64_t used_at;  // 0: free
+  uint32_t type;
+  uint32_t uid;
+  uint32_t gid;
+  char path[256];  // the name it was made under, so eviction can tell whether it is still there
+};
+struct CreatorTable {
+  shm::Lock lock;
+  uint64_t clock;
+  CreatorRecord slots[kCreatorSlots];
+};
+CreatorTable* g_creators = nullptr;
+
+void note_creator(uint64_t dev, uint64_t ino, uint32_t type, uint32_t uid, uint32_t gid,
+                  const char* path) {
+  if (!g_creators) return;
+  shm::Hold hold(g_creators->lock);
+  CreatorTable& t = *g_creators;
+  size_t slot = kCreatorSlots;
+  size_t oldest = 0;
+  for (size_t i = 0; i < kCreatorSlots; ++i) {
+    CreatorRecord& r = t.slots[i];
+    if (!r.used_at) { slot = i; break; }
+    if (r.dev == dev && r.ino == ino && r.type == type) {
+      r.uid = uid;
+      r.gid = gid;
+      r.used_at = ++t.clock;
+      return;
+    }
+    if (r.used_at < t.slots[oldest].used_at) oldest = i;
+  }
+  // Full: the least recently used record whose node is gone goes. A record whose node is still
+  // there keeps its owner, so a live socket or FIFO cannot be pushed out by newer ones; if every
+  // record is live the new node is not recorded and reads as its directory's, as before.
+  if (slot == kCreatorSlots) {
+    slot = kCreatorSlots;
+    for (size_t i = 0; i < kCreatorSlots; ++i) {
+      CreatorRecord& r = t.slots[i];
+      struct stat st{};
+      if (!r.path[0] || stat(r.path, &st) != 0 || st.st_dev != r.dev || st.st_ino != r.ino) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot == kCreatorSlots) return;
+  }
+  CreatorRecord& r = t.slots[slot];
+  r.dev = dev;
+  r.ino = ino;
+  r.type = type;
+  r.uid = uid;
+  r.gid = gid;
+  snprintf(r.path, sizeof r.path, "%s", path ? path : "");
+  r.used_at = ++t.clock;
+}
+
+bool creator_of(uint64_t dev, uint64_t ino, uint32_t type, uint32_t* uid, uint32_t* gid) {
+  if (!g_creators) return false;
+  shm::Hold hold(g_creators->lock);
+  CreatorTable& t = *g_creators;
+  for (CreatorRecord& r : t.slots) {
+    if (r.used_at && r.dev == dev && r.ino == ino && r.type == type) {
+      if (uid) *uid = r.uid;
+      if (gid) *gid = r.gid;
+      r.used_at = ++t.clock;  // in use, so it is not the next one evicted
+      return true;
+    }
+  }
+  return false;
+}
+
+void hold_creator_lock() {
+  if (g_creators) g_creators->lock.lock();  // never released: the caller is killed
+}
+
+void forget_creator(uint64_t dev, uint64_t ino, uint32_t type) {
+  if (!g_creators) return;
+  shm::Hold hold(g_creators->lock);
+  for (CreatorRecord& r : g_creators->slots) {
+    if (r.used_at && r.dev == dev && r.ino == ino && r.type == type) {
+      r.used_at = 0;
+      return;
+    }
+  }
+}
+}  // namespace
+
+
 void init_ino_cache() {
   if (!g_ino_cache) g_ino_cache = shm::make<InoCache>();
   if (!g_attr_stripes) g_attr_stripes = shm::make<AttrStripe>(kAttrStripes + kNameStripes);
   if (!g_symlink_modes) g_symlink_modes = shm::make<SymlinkModeTable>();
+  // The guest owner of a socket or a FIFO this kernel made: shared, because each guest is its
+  // own process, and allocated here so it is there before the first fork.
+  d::init_creator_table();
   if (!g_volumes) g_volumes = new (shm::alloc(sizeof(Volumes))) Volumes();
   d::g_read_only_folders = read_only_folders;
   d::g_on_attached_volume = on_attached_volume;
@@ -3236,26 +3336,52 @@ int chmod_fd_or_path(const char* hp, int fd, uint32_t mode, bool follow, bool as
                  ? hold_file(fd)
                  : open(hp, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW) |
                                 (as_dir ? O_DIRECTORY : 0));
-  if (held < 0) return by_fd ? d::EBADF_ : d::err(errno);
-  if (d::is_read_only_fd(held)) {
-    close(held);
+  // A full descriptor table must not take chmod or fchmod away: without the held reference the
+  // name, or the caller's own descriptor, is authorized and changed as it was before.
+  const bool table_full = held < 0 && (errno == EMFILE || errno == ENFILE);
+  if (held < 0 && !table_full) return by_fd ? d::EBADF_ : d::err(errno);
+  const bool by_ref = by_fd || held >= 0;
+  const int ref = held >= 0 ? held : fd;
+  if (by_ref ? d::is_read_only_fd(ref) : d::is_read_only_host_path(hp)) {
+    if (held >= 0) close(held);
     return d::EROFS_;
   }
   struct stat st;
-  if (fstat(held, &st) != 0) {
+  const int sres = by_ref ? fstat(ref, &st) : (follow ? stat(hp, &st) : lstat(hp, &st));
+  if (sres != 0) {
     int e = d::err(errno);
-    close(held);
+    if (held >= 0) close(held);
     return e;
   }
   char proc_path[32];
-  if (!S_ISLNK(st.st_mode)) path::format_proc_self_fd(proc_path, sizeof proc_path, held);
+  if (by_ref) path::format_proc_self_fd(proc_path, sizeof proc_path, ref);
   int r;
   {
     AttrHold attr_hold(st);
-    r = S_ISLNK(st.st_mode) ? d::set_guest_mode(nullptr, held, mode, false)
-                            : d::set_guest_mode(proc_path, -1, mode, true);
+    // A held file is read through its own descriptor: /proc/self/fd/N is a link to it, so the
+    // guest owner and mode are read following that link even when the call asked for no-follow.
+    // A link the call named keeps its own metadata.
+    d::apply_guest_mode(st, by_ref ? proc_path : hp, -1, by_ref ? !S_ISLNK(st.st_mode) : follow);
+    // The mode is the owner's or the superuser's to set, and the set-group-ID bit needs the
+    // caller in the file's group (cred.h chmod_denied), against the owner the guest is told the
+    // file has.
+    const proc::Cred& cr = proc::cred();
+    if (cred::chmod_denied(cr.euid, st.st_uid, proc::in_group(cr, st.st_gid, cr.egid), mode)) {
+      if (held >= 0) close(held);
+      return d::EPERM_;
+    }
+    // Without a held reference the descriptor may be closed and its number given to another file
+    // since it was authorized: the change goes to the file the authorization saw, or to none.
+    if (by_fd && held < 0) {
+      struct stat again;
+      if (fstat(fd, &again) != 0 || again.st_dev != st.st_dev || again.st_ino != st.st_ino)
+        return d::EBADF_;
+    }
+    r = by_ref ? (S_ISLNK(st.st_mode) ? d::set_guest_mode(nullptr, ref, mode, false)
+                                      : d::set_guest_mode(proc_path, -1, mode, true))
+               : d::set_guest_mode(hp, -1, mode, follow);
   }
-  close(held);
+  if (held >= 0) close(held);
   return r;
 }
 
@@ -3284,6 +3410,13 @@ int fchmod_extended(int held, uint32_t uid, uint32_t gid, int32_t mode, const vo
   if (uid != 0xffffffffu && uid != st.st_uid && cr.euid != 0) return d::EPERM_;
   if (gid != 0xffffffffu && gid != st.st_gid && cr.euid != 0 &&
       (st.st_uid != cr.euid || gid != cr.egid))
+    return d::EPERM_;
+  // The mode is the owner's to set too, and the set-group-ID bit needs the caller in the group the
+  // file will have (cred.h chmod_denied), as chmod(2) and fchmod(2) answer.
+  if (mode != -1 &&
+      cred::chmod_denied(cr.euid, st.st_uid,
+                         proc::in_group(cr, gid != 0xffffffffu ? gid : st.st_gid, cr.egid),
+                         static_cast<uint32_t>(mode)))
     return d::EPERM_;
   if (acl && ((cr.euid != 0 && st.st_uid != cr.euid) || (d::get_guest_flags(file, -1) & kNoChange)))
     return d::EPERM_;
@@ -3598,10 +3731,21 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       bool rmd = isat && (a[2] & (d::AT_REMOVEDIR_ | d::AT_REMOVEDIR_DATALESS_));
       if (rmd) ILOG(kLoad, "rmdir %s by pid %d", hp, proc::self_pid());
       if (holds_fold_mount(hp)) { *out = Sys::fail(d::EBUSY_); return true; }
+      // lstat, not stat: unlink removes the name, and a link to a tracked node must not take
+      // that node's record with it. The record goes only when the last name of the node does.
+      struct stat gone_st{};
+      const bool tracked = !rmd && lstat(hp, &gone_st) == 0 &&
+                           (S_ISSOCK(gone_st.st_mode) || S_ISFIFO(gone_st.st_mode)) &&
+                           gone_st.st_nlink <= 1;
       EventFile gone(fsevents::kDelete);
       if (rmd) gone.look(hp);
       *out = rmd ? host(rmdir(hp)) : unlink_file(hp, &gone);
       if (!out->err) {
+        // The node is gone: its recorded owner would otherwise be left for an inode that is
+        // reused later, so drop it here.
+        if (tracked)
+          if (d::g_forget_creator) d::g_forget_creator(gone_st.st_dev, gone_st.st_ino,
+                            S_ISSOCK(gone_st.st_mode) ? S_IFSOCK : S_IFIFO);
         path::maybe_invalidate_sys_cache_host(hp);
         gone.post();
       }
@@ -4122,7 +4266,14 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       VolumePlaces places(hp);
       if (d::is_read_only_host_path(hp)) { *out = Sys::fail(d::EROFS_); return true; }
       *out = host(mkfifo(hp, static_cast<mode_t>(a[isat ? 2 : n == B_mkfifo_extended ? 3 : 1])));
-      if (!out->err) event_created(hp);
+      if (!out->err) {
+        // A FIFO carries no user xattr either: record the guest that made it, as a bound
+        // socket is recorded, so it may set its own mode.
+        struct stat made{};
+        if (stat(hp, &made) == 0)
+          if (d::g_note_creator) d::g_note_creator(made.st_dev, made.st_ino, S_IFIFO, proc::cred().euid, proc::cred().egid, hp);
+        event_created(hp);
+      }
       return true;
     }
     case B_pathconf: case B_fpathconf: {
@@ -4808,3 +4959,16 @@ Sys fsetattrlist_fd(int fd, uint64_t alist, uint64_t buf, size_t size, uint64_t 
 }
 
 }  // namespace idroid::trap
+
+namespace idroid::darwin {
+// Installs the three hooks above into darwin's, which apply_guest_mode reads: the table and its
+// lock live here because this file owns the shared arena.
+void init_creator_table() {
+  if (trap::g_creators) return;
+  trap::g_creators = shm::make<trap::CreatorTable>();
+  g_note_creator = trap::note_creator;
+  g_creator_of = trap::creator_of;
+  g_forget_creator = trap::forget_creator;
+  g_creator_lock_hold = trap::hold_creator_lock;
+}
+}  // namespace idroid::darwin
