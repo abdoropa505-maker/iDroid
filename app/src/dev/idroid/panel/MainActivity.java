@@ -256,6 +256,9 @@ public class MainActivity extends Activity {
     private final ReturnKey returnKey = new ReturnKey();
     private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
     private static java.lang.ref.WeakReference<MainActivity> visible;
+    /** Identity of the process that last created an instance: a saved bundle outlives it. */
+    private static final Object PROCESS = new Object();
+    private static Object processMarker;
 
     /** The panel that is on screen or was last; null without one. */
     static MainActivity shown() {
@@ -464,7 +467,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        pinAttemptedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted");
+        // A restored flag belongs to this visit only if this process wrote it: after a process
+        // death the pin was never attempted in the activity that comes back, and must be.
+        pinAttemptedThisVisit = savedInstanceState != null && savedInstanceState.getBoolean("pin_attempted")
+                && processMarker == PROCESS;
+        processMarker = PROCESS;
         if (WatchActivity.companion && (!WatchActivity.available(this) || Setup.needed(this))) {
             finish();
             return;
@@ -1100,12 +1107,16 @@ public class MainActivity extends Activity {
     private void maybePinScreen() {
         if (!resumed || !hasWindowFocus() || pinAttemptedThisVisit || isFinishing()
                 || isInPictureInPictureMode() || !wantsScreenPin()) return;
-        pinAttemptedThisVisit = true;
-        if (isScreenPinned()) return;
+        if (isScreenPinned()) {  // already pinned: nothing to ask, nothing to retry
+            pinAttemptedThisVisit = true;
+            return;
+        }
         // Android throws IllegalArgumentException where another task is in front, and Samsung's
-        // also where this one may not be pinned (#4565, #4624).
+        // also where this one may not be pinned (#4565, #4624). That attempt is not the visit's
+        // one attempt: it is only spent once Android took the request.
         try {
             startLockTask();
+            pinAttemptedThisVisit = true;
         } catch (IllegalArgumentException | IllegalStateException | SecurityException e) {
             android.util.Log.w("iDroid", "auto startLockTask unavailable", e);
         }
