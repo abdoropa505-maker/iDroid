@@ -356,6 +356,73 @@ static bool direct_lookup(const char* path, size_t n, bool follow_last, char* ho
 #endif
 }
 
+// A host path walked one component at a time, each opened through a descriptor of the folder
+// above it: no name is looked up twice, so nothing can be renamed or replaced between two
+// lookups. `flags` are the last component's and always carry O_NOFOLLOW here, so a link that
+// took a name's place is answered ELOOP instead of followed.
+static int walk_held(const char* host_path, int flags) {
+  int dir = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (dir < 0) return -1;
+  const char* p = host_path;
+  while (*p == '/') ++p;
+  for (;;) {
+    const char* slash = strchr(p, '/');
+    const size_t n = slash ? static_cast<size_t>(slash - p) : strlen(p);
+    if (n == 0) {
+      close(dir);
+      errno = ENOENT;
+      return -1;
+    }
+    char name[kMax];
+    if (n >= sizeof name) {
+      close(dir);
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    memcpy(name, p, n);
+    name[n] = 0;
+    const char* next = slash ? slash + 1 : nullptr;
+    while (next && *next == '/') ++next;
+    int fd;
+    if (!next) {
+      fd = openat(dir, name, flags, 0);
+      const int error = errno;
+      close(dir);
+      errno = error;
+      return fd;
+    }
+    fd = openat(dir, name, O_PATH | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+    const int error = errno;
+    close(dir);
+    if (fd < 0) {
+      errno = error;
+      return -1;
+    }
+    dir = fd;
+    p = next;
+  }
+}
+
+bool open_reached_path(int fd, const char* host_path, bool follow_last) {
+  const int last = O_PATH | O_CLOEXEC | (follow_last ? 0 : O_NOFOLLOW);
+  int held = -1;
+#if defined(SYS_openat2) && defined(RESOLVE_NO_SYMLINKS)
+  struct open_how how{};
+  how.flags = static_cast<uint64_t>(last);
+  how.resolve = RESOLVE_NO_SYMLINKS;
+  held = static_cast<int>(syscall(SYS_openat2, AT_FDCWD, host_path, &how, sizeof how));
+  // ENOSYS and EPERM: a syscall filter that predates openat2 (direct_lookup above).
+  if (held < 0 && errno != ENOSYS && errno != EPERM) return false;
+#endif
+  if (held < 0) held = walk_held(host_path, last | O_NOFOLLOW);
+  if (held < 0) return false;
+  struct stat a, b;
+  const bool same = fstat(held, &a) == 0 && fstat(fd, &b) == 0 &&
+                    a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+  close(held);
+  return same;
+}
+
 const char* firmlink_root(const char* guest) {
   // The same names as macFirmlinkRoots in tools/fwprep/macos.go. Whole components only.
   for (const char* root : {

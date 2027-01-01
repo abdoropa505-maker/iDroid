@@ -1198,9 +1198,11 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
     return Sys::fail(d::ENOENT_);
   }
   int lflags = d::open_flags_to_linux(dflags, host_path);
-  // Keep O_NOFOLLOW on host open(2) for "/.nofollow/" paths so a concurrent swap of the
-  // final component to a symlink after path::resolve() cannot open or truncate its target.
-  if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
+  // path::resolve() followed every link the guest asked to follow, so no component of
+  // host_path is a link now: one that appears before the open was put there after the
+  // container check, and the open must not follow it to a file the check never judged.
+  // O_NOFOLLOW keeps the last component out; open_reached_path() below answers for the rest.
+  lflags |= O_NOFOLLOW;
   const bool destructive = (lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND));
   if (sandbox::host_path_denied(host_path, destructive)) return Sys::fail(d::EPERM_);
   if ((lflags & O_DIRECTORY) && sandbox::profile_vault_denied(host_path, -1)) return Sys::fail(d::EPERM_);
@@ -1420,6 +1422,19 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
   }
   int fd = lock ? locked_open(th, open_name, lflags, create_mode, lock, creating, pinned)
                 : checked_write_open(open_name, lflags, create_mode, creating);
+  // The check judged a name, and the host looks every name up again: a component renamed to a
+  // link in between is followed by the open, which then holds another app's file. Ask the
+  // path once more, through no link, and keep the descriptor only if it is that same file.
+  // A path that went through a folder held by a descriptor (VolumePin, ObjectPin) is already
+  // that answer and is not asked again.
+  if (fd >= 0 && open_name == host_path && !path::open_reached_path(fd, host_path, follow)) {
+    close(fd);
+    stale = true;
+    return Sys::fail(d::ELOOP_);
+  }
+  // The name became a link after the resolve: follow it the way the guest asked, by resolving
+  // the path again, rather than answer ELOOP for a race the guest did not cause.
+  if (fd < 0 && errno == ELOOP && follow) stale = true;
   if (fd >= 0 && lock) note_description_lock(fd);
   if (fd >= 0 && download::writer(g_exe_path, host_path, lflags)) {
     note_description_lock(fd);
