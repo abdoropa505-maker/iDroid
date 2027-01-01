@@ -15,10 +15,11 @@ Signed-off-by: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.gith
  1 file changed, 7 insertions(+)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+index d444ac6274b09c2652c90afaf43954f89c6f5c13..f333a9871b6c14a438b1cda9ebab8bcdf888c467 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -7280,6 +7280,13 @@
-                 );
+@@ -7639,6 +7639,13 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+                 }
              }
              None => {
 +                // Said with the count of the textures the decoder holds over the surface: 0 is a
