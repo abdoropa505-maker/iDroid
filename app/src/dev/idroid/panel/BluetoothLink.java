@@ -268,18 +268,18 @@ final class BluetoothLink {
                 // accepted request, so a guest that keeps asking keeps the listener up
                 // instead of losing it between inquiries (CarPlayWindow).
                 synchronized (this) {
-                    long now = SystemClock.elapsedRealtime();
+                    long at = SystemClock.elapsedRealtime();
                     if (closed || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0) {
                         Log.w(TAG, "CarPlay listener request ignored: closed=" + closed
                                 + " inquiry=" + (classic != null)
                                 + " carPlay=" + Kernel.carPlayBluetooth());
                         return false;
                     }
-                    if (!car.open(now)) {
+                    if (!car.open(at)) {
                         Log.w(TAG, "CarPlay listener request ignored: no window open since the last inquiry");
                         return false;
                     }
-                    car.renew(now, CAR_WINDOW_MS);
+                    car.renew(at, CAR_WINDOW_MS);
                 }
                 Log.i(TAG, "CarPlay listener request accepted");
                 activity.runOnUiThread(() -> {
