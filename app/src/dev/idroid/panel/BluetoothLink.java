@@ -37,6 +37,8 @@ import java.util.List;
 /** Foreground discovery, Classic pairing and a single LE client. No HCI passthrough. */
 final class BluetoothLink {
     private static final String TAG = "iDroidBluetooth";
+    // One listener window, the same length BluetoothDiscovery.BondWindow uses.
+    private static final long CAR_WINDOW_MS = BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L;
     // The rate limit survives a temporary loss of focus.
     private static final BluetoothDiscovery discovery = new BluetoothDiscovery();
     // Settings asks for both transports on one tap. Limit them independently.
@@ -100,6 +102,7 @@ final class BluetoothLink {
     private final LocalServerSocket listener;
     private volatile boolean closed;
     private LocalSocket current, le, classic, visibility, gatt;
+    private final CarPlayWindow car = new CarPlayWindow();
     private final BluetoothDiscovery.Peers<Peripheral> peers = new BluetoothDiscovery.Peers<>();
     private boolean awaitingAccess;
 
@@ -149,6 +152,7 @@ final class BluetoothLink {
         if (classic != null) shutdown(classic.getFileDescriptor());
         if (visibility != null) shutdown(visibility.getFileDescriptor());
         if (gatt != null) shutdown(gatt.getFileDescriptor());
+        car.close();
         peers.clear();
     }
 
@@ -259,15 +263,23 @@ final class BluetoothLink {
             }
             if (length != 1) return false;
             if (msg[0] == 'J') {
-                // Only an accepted, foreground Inquiry can start an iAP
-                // listener. This second socket survives Inquiry Complete.
+                // Only an accepted, foreground Inquiry can start an iAP listener, and this
+                // second socket survives Inquiry Complete. Its window is renewed by each
+                // accepted request, so a guest that keeps asking keeps the listener up
+                // instead of losing it between inquiries (CarPlayWindow).
                 synchronized (this) {
-                    if (closed || classic == null || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (closed || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0) {
                         Log.w(TAG, "CarPlay listener request ignored: closed=" + closed
                                 + " inquiry=" + (classic != null)
                                 + " carPlay=" + Kernel.carPlayBluetooth());
                         return false;
                     }
+                    if (!car.open(now)) {
+                        Log.w(TAG, "CarPlay listener request ignored: no window open since the last inquiry");
+                        return false;
+                    }
+                    car.renew(now, CAR_WINDOW_MS);
                 }
                 Log.i(TAG, "CarPlay listener request accepted");
                 activity.runOnUiThread(() -> {
@@ -290,6 +302,7 @@ final class BluetoothLink {
                     if (!closed) {
                         pairing.stopCarInquiry();
                         pairing.audio.clear();
+                        car.close();
                     }
                 });
                 if (scanner(activity) != null) return false;
@@ -309,6 +322,7 @@ final class BluetoothLink {
                 // A skipped inquiry consumes the tap but no radio-start slot.
                 if (!inquiry.consume(search) || classic != null) return false;
                 classic = peer;
+                car.renew(SystemClock.elapsedRealtime(), CAR_WINDOW_MS);
             } else {
                 if (le != null || !discovery.reserve(request)) return false;
                 peers.begin(SystemClock.elapsedRealtime());
