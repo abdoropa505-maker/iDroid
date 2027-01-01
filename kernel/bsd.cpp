@@ -3778,12 +3778,11 @@ void forget_exec_fd(int fd, uint64_t gen) {
   }
 }
 
-bool is_internal_exec_fd(int fd) {
-  return fd == kLogFd || proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||
-         kevent::is_internal_fd(fd) || wifi::is_internal_fd(fd) || gpu::is_internal_fd(fd) ||
-         torch::is_internal_fd(fd) || hostlink::is_internal_fd(fd) ||
-         is_open_receiver(fd) || net_is_internal_fd(fd);
-}
+// One list for the whole kernel: a family added to is_kernel_fd is covered by the syscall guard,
+// by exec-pipe bookkeeping and by the /proc/<pid>/fd view at once. The families that take a lock
+// or scan a table join it here, where the answer decides what the kernel keeps and the cost is
+// paid once per exec rather than on every read and write.
+bool is_internal_exec_fd(int fd) { return is_kernel_fd(fd) || is_kernel_fd_slow(fd); }
 
 void reconcile_exec_fd(int fd) {
   if (fd < 0) return;
@@ -4657,10 +4656,33 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
   });
 }
 
+// The calls whose descriptor carries bytes out of, or into, the kernel: read, write, their
+// vectors, the message calls and sendfile. A call that only asks about a number (fcntl, fstat,
+// flock, the socket options) and a call that replaces one (dup, dup2, dup3) keep the answer they
+// gave before, so a guest that probes a slot with fcntl(F_GETFD) still learns what the kernel
+// says instead of a refusal.
+static bool moves_bytes(int n) {
+  switch (n) {
+    case B_read: case B_read_nocancel: case B_readv: case B_readv_nocancel:
+    case B_write: case B_write_nocancel: case B_writev: case B_writev_nocancel:
+    case B_recvmsg: case B_recvmsg_nocancel: case B_recvmsg_x:
+    case B_recvfrom: case B_recvfrom_nocancel:
+    case B_sendmsg: case B_sendmsg_nocancel: case B_sendmsg_x:
+    case B_sendto: case B_sendto_nocancel: case B_sendfile: case B_ioctl:
+      return true;
+    default: return false;
+  }
+}
+
 Sys bsd(Ctx& c, int n, const uint64_t* a) {
-  if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
-      (is_open_receiver(a[0]) || gpu::is_host_pidfd(static_cast<int>(a[0]))))
-    return Sys::fail(d::EBADF_);
+  // Only a call that takes a descriptor asks the question: is_kernel_fd consults several
+  // families, and a call whose first argument is an address or a size has no descriptor to ask
+  // about.
+  if (takes_fd(n)) {
+    const int fd0 = static_cast<int>(a[0]);
+    const bool pending = fd0 >= fileport::kPrivate && (is_open_receiver(fd0) || gpu::is_host_pidfd(fd0));
+    if (pending || (moves_bytes(n) && is_kernel_fd(fd0))) return Sys::fail(d::EBADF_);
+  }
   switch (n) {
     case B_exit: do_exit(static_cast<int>(a[0]));
     case B_read: case B_read_nocancel: {
