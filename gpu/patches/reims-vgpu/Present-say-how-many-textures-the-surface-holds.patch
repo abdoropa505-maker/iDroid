@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:15:00 +0200
+Subject: [PATCH] Present: say how many textures the surface holds
+
+A present that finds no live texture over the surface says how many the decoder
+still holds over it: none is a texture that was never made, more is one that was
+made and is no longer live. A log line only.
+
+iDroid: diagnostic for #6437
+Upstream-Status: Pending
+Signed-off-by: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.github.com>
+---
+ crates/reims-vgpu/src/graphics.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+--- a/crates/reims-vgpu/src/graphics.rs
++++ b/crates/reims-vgpu/src/graphics.rs
+@@ -7280,6 +7280,13 @@
+                 );
+             }
+             None => {
++                // Said with the count of the textures the decoder holds over the surface: 0 is a
++                // texture that was never made, more is one that was made and is no longer live.
++                eprintln!(
++                    "reims-vgpu: present of IOSurface {iosurface_id} on display {display}: no live \
++                     texture, {} held over it",
++                    decoder.surface_textures(iosurface_id).len()
++                );
+                 present_without_texture(display, iosurface_id);
+                 answer.answer(RGFX_STATUS_INVALID_ARGUMENT);
+             }
