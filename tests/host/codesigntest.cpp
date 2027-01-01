@@ -839,6 +839,45 @@ int main() {
     }
   }
 
+  // A second LC_CODE_SIGNATURE that carries only a hash type no cdhash can be taken from
+  // leaves no cdhash behind: the digest and the offsets of the first signature are cleared,
+  // so the hash type recorded for it has to be cleared with them.
+  {
+    auto cd = build_codedir(0x20400, 2, "com.example.repl", true, "REPLTEAM12", true);
+    auto cd_unknown = build_codedir(0x20400, 5, "com.example.repl", true, "REPLTEAM12", true);
+    auto sb_first = build_superblob({{0, cd}});
+    auto sb_second = build_superblob({{0, cd_unknown}});
+    const size_t cmds_off = 32;
+    const size_t first_off = 256;
+    const size_t second_off = first_off + ((sb_first.size() + 15) & ~size_t{15});
+    std::vector<uint8_t> img(second_off + sb_second.size(), 0);
+    put_le32(img, 0, 0xFEEDFACF);
+    put_le32(img, 16, 2);
+    put_le32(img, 20, 32);
+    put_le32(img, cmds_off + 0, 0x1d);
+    put_le32(img, cmds_off + 4, 16);
+    put_le32(img, cmds_off + 8, static_cast<uint32_t>(first_off));
+    put_le32(img, cmds_off + 12, static_cast<uint32_t>(sb_first.size()));
+    put_le32(img, cmds_off + 16, 0x1d);
+    put_le32(img, cmds_off + 20, 16);
+    put_le32(img, cmds_off + 24, static_cast<uint32_t>(second_off));
+    put_le32(img, cmds_off + 28, static_cast<uint32_t>(sb_second.size()));
+    memcpy(img.data() + first_off, sb_first.data(), sb_first.size());
+    memcpy(img.data() + second_off, sb_second.data(), sb_second.size());
+    for (bool eager : {false, true}) {
+      int fd = make_memfd(img);
+      cp::ParsedSig rep{};
+      const bool parsed = fd >= 0 && cp::parse_macho_signature(fd, &rep, eager);
+      if (parsed && !eager) cp::ensure_cdhash(&rep, fd);
+      check(parsed && !rep.has_cdhash && !rep.cd_pending && rep.cd_hash_type == 0 &&
+                rep.cd_off == 0 && rep.cd_len == 0 && rep.cd_file_off == 0,
+            eager ? "a second signature no cdhash can be taken from clears the eager hash type"
+                  : "a second signature no cdhash can be taken from clears the deferred hash type");
+      if (fd >= 0) close(fd);
+      cp::free_parsed_sig(&rep);
+    }
+  }
+
   // LC_BUILD_VERSION populates macho_platform and macho_sdk in ParsedSig.
   {
     auto cd = build_codedir(0x20200, 2, "com.example.tool", true, "ABCDE12345", true);
@@ -950,6 +989,34 @@ int main() {
           "SHA-256 outranks SHA-1");
     cp::free_parsed_sig(&sig2);
     if (fd2 >= 0) close(fd2);
+
+    // A truncated SHA-256 ranks below a full one, and the slot order does not decide it: the
+    // full SHA-256 directory wins whether it comes first or after the truncated one.
+    auto sha256_trunc_cd =
+        build_codedir(0x20400, 3, "com.example.both", true, "BOTHTEAM12", true);
+    auto sb3 = build_superblob({{0, sha256_trunc_cd}, {0x1000, sha256_cd}});
+    int fd3 = make_memfd(build_thin_macho(sb3));
+    cp::ParsedSig sig3{};
+    const bool parsed3 = fd3 >= 0 && cp::parse_macho_signature(fd3, &sig3, true, false);
+    check(parsed3 && sig3.cd_hash_type == 2 && memcmp(sig3.cdhash, want256, 20) == 0,
+          "a full SHA-256 CodeDirectory outranks a truncated one ahead of it");
+    cp::free_parsed_sig(&sig3);
+    if (fd3 >= 0) close(fd3);
+    auto sb4 = build_superblob({{0, sha256_cd}, {0x1000, sha256_trunc_cd}});
+    int fd4 = make_memfd(build_thin_macho(sb4));
+    cp::ParsedSig sig4{};
+    const bool parsed4 = fd4 >= 0 && cp::parse_macho_signature(fd4, &sig4, true, false);
+    check(parsed4 && sig4.cd_hash_type == 2 && memcmp(sig4.cdhash, want256, 20) == 0,
+          "a truncated SHA-256 CodeDirectory after a full one does not replace it");
+    cp::free_parsed_sig(&sig4);
+    if (fd4 >= 0) close(fd4);
+    uint8_t got_trunc[20] = {};
+    int fd5 = make_memfd(build_thin_macho(sb3));
+    const bool ok_trunc =
+        fd5 >= 0 && cp::parse_cdhash_at(fd5, 256, static_cast<uint32_t>(sb3.size()), got_trunc);
+    check(ok_trunc && memcmp(got_trunc, want256, 20) == 0,
+          "parse_cdhash_at prefers a full SHA-256 over a truncated one");
+    if (fd5 >= 0) close(fd5);
   }
 
   // The hash functions the cdhash is taken with, against their published vectors, so a
@@ -976,6 +1043,17 @@ int main() {
                  "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed"
                  "8086072ba1e7cc2358baeca134c825a7") == 0,
           "sha384 matches its vector");
+    // A message past one block, so the padding and second compression are covered too.
+    const char* nist112 =
+        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno"
+        "ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    uint8_t d384b[48];
+    cp::sha384(reinterpret_cast<const uint8_t*>(nist112), strlen(nist112), d384b);
+    hex_of(d384b, 48, got);
+    check(strcmp(got,
+                 "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712"
+                 "fcc7c71a557e2db966c3e9fa91746039") == 0,
+          "sha384 matches its two-block vector");
   }
 
   printf("codesigntest: %s\n", failures == 0 ? "PASS" : "FAIL");
