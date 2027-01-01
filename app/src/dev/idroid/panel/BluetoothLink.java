@@ -37,8 +37,11 @@ import java.util.List;
 /** Foreground discovery, Classic pairing and a single LE client. No HCI passthrough. */
 final class BluetoothLink {
     private static final String TAG = "iDroidBluetooth";
-    // One listener window, the same length BluetoothDiscovery.BondWindow uses.
-    private static final long CAR_WINDOW_MS = BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L;
+    // One listener window, the same length BluetoothCarPlay keeps. The guest asks again about
+    // 47.5 s after an accepted request (issue #5920, comment 8280299498), so a 45 s window had
+    // already closed before every next request and each one after it was refused: twice that
+    // cadence keeps the chain open between requests, which is what keeps the listener up.
+    private static final long CAR_WINDOW_MS = 90_000L;
     // The rate limit survives a temporary loss of focus.
     private static final BluetoothDiscovery discovery = new BluetoothDiscovery();
     // Settings asks for both transports on one tap. Limit them independently.
@@ -321,8 +324,12 @@ final class BluetoothLink {
             if (explicit) {
                 // A skipped inquiry consumes the tap but no radio-start slot.
                 if (!inquiry.consume(search) || classic != null) return false;
+                long at = SystemClock.elapsedRealtime();
                 classic = peer;
-                car.renew(SystemClock.elapsedRealtime(), CAR_WINDOW_MS);
+                car.renew(at, CAR_WINDOW_MS);
+                // The listener's own window moves with the inquiries the guest keeps sending,
+                // so it cannot expire between two of them (BluetoothCarPlay.renew).
+                pairing.renewCarInquiry(at);
             } else {
                 if (le != null || !discovery.reserve(request)) return false;
                 peers.begin(SystemClock.elapsedRealtime());

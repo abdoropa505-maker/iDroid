@@ -302,6 +302,7 @@ final class BluetoothPairing {
     void request(LocalSocket s) {}
     void select(LocalSocket s, byte[] req, long now) {}
     void startCarInquiry(LocalSocket s) {}
+    void renewCarInquiry(long now) {}
     void stopCarInquiry() {}
 }
 """,

@@ -352,6 +352,7 @@ final class BluetoothCarPlay {
     void listen() {}
     void close() {}
     boolean waitingForSelection() { return false; }
+    void renew(long now) {}
     Session take(BluetoothDiscovery.AudioPeers<BluetoothDevice> audio, byte[] req, long at) { return null; }
     Candidate candidate() { return null; }
 }

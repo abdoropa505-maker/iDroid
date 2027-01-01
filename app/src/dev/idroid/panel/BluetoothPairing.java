@@ -73,6 +73,13 @@ final class BluetoothPairing extends BroadcastReceiver {
         carInquiry.listen();
     }
 
+    // Continued guest inquiry activity, while the listener's own socket is still live, renews
+    // that listener's window and not only the separate one BluetoothLink keeps.
+    void renewCarInquiry(long now) {
+        BluetoothCarPlay inquiry = carInquiry;
+        if (inquiry != null) inquiry.renew(now);
+    }
+
     void stopCarInquiry() {
         carRecheckPending = false;
         handler.removeCallbacks(recheckCar);

@@ -38,6 +38,11 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     // guest-facing accessory end uses the complementary UUID in BluetoothSink.
     private static final UUID DEVICE = UUID.fromString("00000000-deca-fade-deca-deafdecacafe");
     private static final long REATTACH_WINDOW_MS = 90_000L;
+    // The guest asks for a listener again about 47.5 s after an accepted request (issue #5920,
+    // comment 8280299498), which is longer than the 45 s this used to be: the window lapsed
+    // before every next request and left a hole the car could dial into. Twice that cadence
+    // keeps the listener open between requests, and continued inquiries renew it on top.
+    private static final long LISTENER_WINDOW_MS = 90_000L;
     private static final long PENDING_RETIRE_MS = 1_500L;
     private static volatile Session activeSession;
     private final Activity activity;
@@ -47,7 +52,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     private final Runnable timeout = this::close;
     private final HashMap<BluetoothDevice, Integer> sizes = new HashMap<>();
     private final int generation = Kernel.generation();
-    private final long deadline = SystemClock.elapsedRealtime() + BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L;
+    private volatile long deadline = SystemClock.elapsedRealtime() + LISTENER_WINDOW_MS;
     private volatile BluetoothServerSocket server;
     private final BluetoothDiscovery.Incoming<BluetoothSocket> incoming = new BluetoothDiscovery.Incoming<>();
     private volatile boolean closed;
@@ -70,6 +75,17 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
     boolean waitingForSelection() {
         return active() && incoming.pending() != null;
+    }
+
+    // Continued guest inquiry activity renews this listener's own window: the deadline and the
+    // scheduled timeout move together, so a listener the guest is still asking for cannot expire
+    // between two inquiries and leave the car unanswered. The first request still needs the
+    // foreground input startCarInquiry checks, and every teardown condition stays as it was.
+    void renew(long now) {
+        if (closed) return;
+        deadline = now + LISTENER_WINDOW_MS;
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, LISTENER_WINDOW_MS);
     }
 
     // Main thread. Register before listening so Android 16 can tell us the
@@ -101,7 +117,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             activity.registerReceiver(this, filter, Manifest.permission.BLUETOOTH_PRIVILEGED,
                     null, Context.RECEIVER_EXPORTED);
             registered = true;
-            main.postDelayed(timeout, BluetoothDiscovery.BondWindow.VISIBLE_SECONDS * 1000L);
+            main.postDelayed(timeout, LISTENER_WINDOW_MS);
             Log.i(TAG, "CarPlay listening for Wireless iAP");
             new Thread(() -> accept(adapter), "bt-carplay-listen").start();
         } catch (RuntimeException unavailable) {
