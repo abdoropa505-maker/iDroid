@@ -111,7 +111,7 @@ final class PhoneDisplay {
 
     /** A rectangle in the panel's top edge is a window from this many times its width deep. The
      * drops drawn square that are known are 1.2 to 1.4 times as deep, the window 2.1 times. */
-    private static final float WINDOW_DEPTH = 1.75f;
+    private static final float WINDOW_DEPTH = 2.0f;
 
     /**
      * The camera hole in the middle of the panel's top edge as "centre,width,height" in the

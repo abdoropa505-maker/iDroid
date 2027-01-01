@@ -372,6 +372,10 @@ public final class PhoneDisplayTest {
                         2780, 1264, 2640, 574, 2780, 690, true))
                 || !edge.equals(PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 503.5f, 0, 576, 102, true)))
             throw new AssertionError("a drop drawn square " + square);
+        // The S24's window in the edge (58 x 103 px) is deeper than twice its width: its camera sits
+        // in the middle of the depth, so the island is centred on the hole's middle.
+        String s24 = PhoneDisplay.cameraHole(1080, 2340, 3, 0, 0, 1080, 2340, 511, 0, 569, 103, true);
+        if (!"24.67,19.33,19.33".equals(s24)) throw new AssertionError("the S24 window " + s24);
         // An outline that is a wide notch in the edge is not a window, and one whose window is too
         // deep for the island to cover stays stock.
         if (PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1200, 2608, 480, 0, 720, 120, true) != null
