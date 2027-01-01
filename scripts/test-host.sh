@@ -220,6 +220,7 @@ HOST_TESTS="
   qosnicetest
   pthreadcanceltest
   stacklayouttest
+  opentoctou
   writenofollowtest
   disknodeopentest
   openbyidtest
@@ -471,6 +472,7 @@ if [ -x "$CXX" ]; then
   link_test qosnicetest    tests/host/qosnicetest.cpp
   link_test pthreadcanceltest tests/host/pthreadcanceltest.cpp
   link_test stacklayouttest tests/host/stacklayouttest.cpp
+  link_test opentoctou     tests/host/opentoctou.cpp kernel/path.cpp kernel/darwin.cpp
   wait_pool
   rm -rf "$OBJ"
 elif [ "$1" = build ] || [ "$TARGET" != local ]; then
@@ -992,6 +994,10 @@ if [ "$TARGET" = local ] && [ ! -x build/host/stacklayouttest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/stacklayouttest.cpp -o build/host/stacklayouttest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/opentoctou ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/opentoctou.cpp kernel/path.cpp kernel/darwin.cpp -o build/host/opentoctou
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/procstatparsetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
