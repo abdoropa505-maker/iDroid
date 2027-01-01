@@ -28,7 +28,8 @@ app and links are structured, and where everything lives in the repository.
   CPUs with PAuth need Linux 5.13+ or a kernel with PAC key control backported, such as
   Android 5.10 GKI. The minimum without PAuth is Linux 4.19. Where a processor lacks
   Armv8.3 features (RCpc, JSCVT, PAuth), authenticated branches and loads
-  are rewritten to plain forms (and `LDAPR` to `LDAR` when RCpc is absent); remaining
+  are rewritten to plain forms (and `LDAPR` to `LDAR` when RCpc is absent, atomics to
+  branches to LL/SC loops when LSE is); remaining
   unsupported instructions trap and are handled in software by `ikernel` (`isa_compat.cpp`,
   experimental). A shared-cache `pacga` that traps is rewritten to a branch into a stub
   that computes the same keyed code without a signal ([pacga.md](pacga.md)).
@@ -72,7 +73,10 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
    at slide 0 and rewrites thread-pointer accesses and ISA compatibility instructions
    (`-ldar`, `-nopauth`, `-nolse2`) as soon as it finishes writing that file. This avoids reading
    several GB back from storage. The cache step then uses the main file's UUID to select
-   and apply the patches defined in `tools/fwprep/cache.go`. The standalone `fwprep cache`
+   and apply the patches defined in `tools/fwprep/cache.go`. Where the processor has no LSE
+   (`-nolse`), it then turns the cache's atomics into branches to LL/SC loops
+   (`tools/fwprep/lse.go`), which lie in an `idroid-lse-<address>` file for each executable
+   mapping and which ikernel maps at that address. The standalone `fwprep cache`
    still does all of this on an extracted directory. Each executable mapping's
    `idroid-tsd-<address>` file identifies the original `TPIDRRO_EL0` reads by address
    and destination register. At load time ikernel redirects those reads to the current
@@ -185,6 +189,22 @@ delivery, account sync and health data transfer remain unsupported.
 The watch's panel is drawn a whole number of times its
 own pixels inside a case (`WatchCase`), whose Digital Crown turns under a finger: the panel
 link's `IDCR` message, which ikernel hands on as a scroll event.
+
+### An older iOS: 18.6.2
+
+`fwprep install -version 18.6.2` makes a root out of iOS 18.6.2 (22G100) for the same
+iPhone. It skips activation by the fuse state in the device tree, as 27.2.1 does; its
+MobileGestalt finds that state through `IORegistryEntryPropertyKeys`. The root's identity
+file gives `ikernel` the version, and `identity::older()` selects what differs:
+`kern.grade_cputype`, and HID reports with one header and 16.16 numbers (`hid_report_ios18`
+in `kernel/iokit.cpp`). Of the shared cache's code patches, only the two for a boot without
+a GPU are ported.
+
+In the app it is a `Device` of its own, `PHONE_18` (`files/phone18/`), beside the iPhone with
+27.2.1 and its data. Both have the same model, so `files/device` and kept settings name it by
+`Device.key()`. `Device.iphone()` takes both; `Device.latest()` leaves it out where iDroid works
+inside 27's own programs: Bluetooth, CarPlay, the watch's link, AirDrop, packages and tweaks,
+the Dynamic Island, and screen sizes other than the iPhone 14's.
 
 ### A third device: iPad (experimental)
 
@@ -971,7 +991,7 @@ and malformed names. A standalone guest does not run the system daemons.
 | `kernel/threads.cpp`, `kevent.cpp` | pthreads, the workqueue, semaphores; `kqueue`, `kevent`, workloops |
 | `kernel/proc.cpp`, `shm.cpp`, `vm.cpp`, `memobj.cpp` | processes; the shared arena and its locks; the guest address space; memory entries |
 | `kernel/iokit.cpp`, `iosurface.cpp`, `hostlink.cpp` | IOKit registry and user clients (framebuffer, HID, keybag); IOSurface; the panel link and the audio link |
-| `kernel/isa_compat.cpp`, `pacga.cpp`, `codesign.cpp`, `gpu.cpp` | software fallbacks for missing Armv8.3 instructions (and the stubs that replace a trapping `pacga`); code-signing stubs; GPU IOKit transport |
+| `kernel/isa_compat.cpp`, `pacga.cpp`, `codesign.cpp`, `gpu.cpp` | software fallbacks for instructions the processor lacks (and the stubs that replace a trapping `pacga`); code-signing stubs; GPU IOKit transport |
 | `kernel/gen/` | trap and MIG routine names, generated from XNU's tables (`tools/gen_*_names.py`); the Unicode data path lookup respells names by (`tools/gen_unicode_names.py`) |
 | `fw/` | `isa_census.py` (which instructions the firmware's cache uses) |
 | `tools/fwprep/` | firmware preparation (Go), on device and host alike: AEA/APFS extraction, shared cache (`cache.go`), IOKit registry (`registry.go`), Data volume (`data.go`), launchd job cache (`launchd.go`); built by `scripts/build-fwprep.sh` |

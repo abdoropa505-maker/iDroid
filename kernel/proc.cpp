@@ -835,8 +835,9 @@ int guest_env(const char* gpath, const char** out) {
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-map-snapshot.dylib";
   }
   // AirDrop's window in the share sheet: its adapter hands what is shared to Android's Quick
-  // Share, since there is no AWDL here to find anyone with (guest/airdrop/AirDrop.m).
-  if (identity::phone() && std::string_view(gpath).ends_with("/Sharing.framework/PlugIns/AirDrop.appex/AirDrop")) {
+  // Share, since there is no AWDL here to find anyone with (guest/airdrop/AirDrop.m). It is made
+  // for iOS 27's window, and the app takes nothing from an older iOS.
+  if (identity::phone() && !identity::older() && std::string_view(gpath).ends_with("/Sharing.framework/PlugIns/AirDrop.appex/AirDrop")) {
     for (int i = 0; i < n; ++i)
       if (std::string_view(out[i]).starts_with("DYLD_INSERT_LIBRARIES=")) return n;
     char host[path::kMax];
@@ -4442,7 +4443,18 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
         int lflags = d::open_flags_to_linux(oflag, hp);
         if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
         int nfd = trap::spawn_open(hp, lflags, mode);
-        if (nfd < 0) fail_setup(d::err(errno));
+        if (nfd < 0) {
+          // The host's console is root's alone, and a container has none. launchd names it for its
+          // jobs' standard descriptors, and restarts the system when a boot task does not start.
+          // So the child keeps what the parent has there, launchd's own output, unless exec closes it.
+          const int e = errno;
+          const bool no_console = e == EACCES || e == EPERM || e == ENOENT || e == ENXIO || e == ENODEV || e == EIO;
+          if (!no_console || strcmp(hp, "/dev/console") != 0) fail_setup(d::err(e));
+          const int parents = fcntl(fd, F_GETFD);
+          if (parents >= 0 && !(parents & FD_CLOEXEC)) break;
+          nfd = trap::spawn_open("/dev/null", lflags, mode);
+          if (nfd < 0) fail_setup(d::err(errno));
+        }
         if (nfd != fd) {
           if (trap::replace_guest_slot(nfd, fd, 0) >= 0) {
             if (setexec) kevent::fd_gone(fd);

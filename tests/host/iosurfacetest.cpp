@@ -35,6 +35,7 @@
 
 #include "../../kernel/gpu.h"
 #include "../../kernel/gpu_link.h"
+#include "../../kernel/identity.h"
 #include "../../kernel/iosurface.h"
 #include "../../kernel/ipc.h"
 #include "../../kernel/path.h"
@@ -59,6 +60,10 @@ void logf(const char* fmt, ...) {
   fputc(10, stderr);
   abort();
 }
+namespace identity {
+static bool g_older = false;  // an iOS before 27
+bool older() { return g_older; }
+}  // namespace identity
 namespace path {
 static char g_shm_dir[256];  // of this run alone (main)
 const char* shm_dir() { return g_shm_dir; }
@@ -133,9 +138,11 @@ uint32_t kobject_port(mig::Kobj, uint64_t) { return g_next_port; }
 namespace gpu {
 // The GPU host's alignment of linear images' rows, as the device info gives it (64: none).
 uint32_t g_rows = 64;
+SurfacePlaneLayout g_plane_layout{64, 64, 0, 0};
 int g_ram_fd = -1;
 uint64_t g_ram_size = 0;
 uint32_t surface_row_alignment() { return g_rows; }
+SurfacePlaneLayout surface_plane_layout() { return g_plane_layout; }
 bool g_polling = false;
 bool surface_ram(int* fd, uint64_t* size, bool* polling) {
   if (g_ram_fd < 0) return false;
@@ -934,6 +941,65 @@ int main() {
     gpu::g_rows = 64;
   }
   {
+    // Driver-probed plane layout: Maleoon 910 (512B rows, 4 KiB offset/size alignment) keeps
+    // 512B row strides and page-aligns derived plane offsets/sizes.
+    gpu::g_rows = 512;
+    gpu::g_plane_layout = {4096, 4096, 0, 0};
+    iosurface::Props p{};
+    p.width = 1170;
+    p.height = 659;
+    p.pixel_format = 0x62336138;  // 'b3a8'
+    p.plane_count = 2;
+    p.planes[0] = {1170, 659, 0, 0, 0, 4, 1, 1};
+    p.planes[1] = {1170, 659, 0, 0, 0, 1, 1, 1};
+    check(iosurface::layout(p) && p.planes[0].bytes_per_row == 5120 &&
+              p.planes[1].bytes_per_row == 1536 &&
+              p.planes[0].size == 3375104 &&
+              p.planes[1].base == 3375104 &&
+              p.planes[1].offset == 3375104 &&
+              p.planes[1].size == 1015808 &&
+              p.alloc_size == 4390912,
+          "512B host alignment keeps 512B row strides and page-aligns derived plane offsets/sizes");
+    // Mali-G715 (64B rows/alignment, 256B per 128x64 tile + 64B header tail) appends exact tail.
+    gpu::g_rows = 64;
+    gpu::g_plane_layout = {64, 64, 256, 64};
+    iosurface::Props m{};
+    m.width = 1170;
+    m.height = 659;
+    m.pixel_format = 0x62336138;  // 'b3a8'
+    m.plane_count = 2;
+    m.planes[0] = {1170, 659, 0, 0, 0, 4, 1, 1};
+    m.planes[1] = {1170, 659, 0, 0, 0, 1, 1, 1};
+    check(iosurface::layout(m) && m.planes[0].bytes_per_row == 4736 &&
+              m.planes[1].bytes_per_row == 1216 &&
+              m.planes[0].size == 3149248 &&
+              m.planes[1].base == 3149248 &&
+              m.planes[1].offset == 3149248 &&
+              m.planes[1].size == 829568 &&
+              m.alloc_size == vm::round_up(3978816),
+          "64B host alignment with 256B/tile+64B tail pads 'b3a8' 1170x659 planes to exact req.size");
+    gpu::g_plane_layout = {64, 64, 0, 0};
+  }
+  {
+    // Plain fallback must preserve unrounded omitted plane sizes for tightly sized explicit-stride
+    // surfaces (96x1 'b3a8', strides 384/96, offsets 0/384, alloc_size 480).
+    gpu::g_rows = 64;
+    gpu::g_plane_layout = {64, 64, 0, 0};
+    iosurface::Props t{};
+    t.width = 96;
+    t.height = 1;
+    t.pixel_format = 0x62336138;  // 'b3a8'
+    t.alloc_size = 480;
+    t.plane_count = 2;
+    t.planes[0] = {96, 1, 0, 384, 0, 4, 1, 1};
+    t.planes[0].has_offset = true;
+    t.planes[1] = {96, 1, 384, 96, 0, 1, 1, 1};
+    t.planes[1].has_offset = true;
+    check(iosurface::layout(t) && t.planes[0].size == 384 && t.planes[1].size == 96 &&
+              t.alloc_size == vm::round_up(480),
+          "plain fallback preserves unrounded plane sizes for tight explicit-stride 'b3a8' 96x1");
+  }
+  {
     // has_base = false with explicit offset = top_lead recovers base = 0 and fits tightly in alloc_size.
     iosurface::Props p{};
     p.width = 64;
@@ -1214,6 +1280,28 @@ int main() {
       check(matrix() == 0 && set(6, 0x20) == 0 && matrix() == 6 && take(id, 0x20) == 0 && matrix() == 0,
             "hold() tells the Y'CbCr matrix the surface names");
       check(take(id + 1, 0x4000) != 0, "there is none to take from a surface that does not exist");
+
+      // iOS 18's clients: 0x74 bytes at 0x30 of the state page, in a request of 0x90.
+      {
+        identity::g_older = true;
+        const auto* at18 = reinterpret_cast<const uint8_t*>(state + 0x30);
+        auto set18 = [&](uint8_t value, uint64_t changed, uint64_t have = 0x74, size_t size = 0x90) {
+          std::string arg(size, '\0');
+          memset(arg.data(), value, 0x74);
+          memcpy(arg.data() + 0x78, &have, 8);
+          memcpy(arg.data() + 0x80, &changed, 8);
+          memcpy(arg.data() + 0x88, &id, 4);
+          return iosurface::method(27, {}, arg, nullptr, out, none);
+        };
+        check(set18(1, 0x4000 | 0x8) == 0 && at18[100] == 1 && at18[56] == 1,
+              "iOS 18: attachments set on a surface are where its clients read them");
+        check(take(id, 0x4000) == 0 && at18[100] == 0 && at18[56] == 1, "iOS 18: one taken away is zero again");
+        check(set18(6, 0x20) == 0 && matrix() == 6, "iOS 18: hold() tells the Y'CbCr matrix");
+        check(set18(7, 0x3fffff) == 0 && read_st_word(0x30 + 0x74) == 0, "iOS 18: nothing is written past its attachments");
+        check(set18(1, 0x8, 0x75) != 0 && set18(1, 0x8, 0x74, 0x8c) != 0, "iOS 18: too many bytes or a short request is refused");
+        check(take(id, 0x3fffff) == 0 && at18[56] == 0 && at18[58] == 0, "iOS 18: all of them taken away");
+        identity::g_older = false;
+      }
 
       // Trap 8 (remove bridged values) clears the CoreVideo color tags (bytes 58..60, mask 0xe0)
       // while leaving neighboring bulk fields (56, 61..63, 92..99, 100) intact.
