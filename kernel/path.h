@@ -215,13 +215,14 @@ int resolve_stat(const char* guest, bool follow_last, char* host_out, struct sta
 // the sealed macOS system volume. Zero for a miss, a link or a mutable path.
 uint64_t cached_sealed_directory_inode(const char* guest);
 
-// Whether `fd` is the file `host_path` names with no link walked. resolve() followed every
-// link the guest asked to follow, so the resolved path holds none: one that is there now was
-// put there after the container check, and an open that followed it holds a file the check
-// never judged. openat2's RESOLVE_NO_SYMLINKS is that question in one lookup; a host without
-// it (see direct_lookup) gets the same answer by walking each component through a descriptor
-// of the folder above it. follow_last false pins a final link itself, as O_NOFOLLOW does.
-bool open_reached_path(int fd, const char* host_path, bool follow_last);
+// The folder a resolved host path names its last component in, held by a descriptor of its own.
+// Every component was link-free when it was opened (openat2's RESOLVE_NO_SYMLINKS, or a walk
+// through a descriptor of each folder above it where the host has none), and the last component
+// is then opened inside it with O_NOFOLLOW. A component swapped for a link after the container
+// check is refused here instead of followed, so an open that creates or truncates reaches the
+// file the check judged. Returns the descriptor, -1 when there is no folder to pin ("/" and
+// "/x"), or -2 with *err set when the folder could not be held.
+int pin_folder(const char* host_path, char* out, size_t cap, int* err);
 
 // Resolved host paths. After link fails, return the Linux errno or zero for
 // a shared WebKit cache body (NetworkCache on iOS, WebKitCache on macOS),

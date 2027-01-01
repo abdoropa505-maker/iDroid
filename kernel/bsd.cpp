@@ -580,6 +580,29 @@ struct ObjectPin {
   }
 };
 
+// path::pin_folder's descriptor, kept as a pending open while the open is issued, as VolumePin's
+// folder is for /Volumes.
+struct FolderPin {
+  int fd = -1;  // -1: no folder to pin; -2: refused, err
+  int err = 0;
+  char name[path::kMax];
+  explicit FolderPin(const char* host_path) {
+    Hold hold(g_open_lock);
+    fd = path::pin_folder(host_path, name, sizeof name, &err);
+    if (fd >= 0) g_pending_opens.push_back(fd);
+  }
+  ~FolderPin() {
+    if (fd < 0) return;
+    int saved = errno;
+    Hold hold(g_open_lock);
+    std::erase(g_pending_opens, fd);
+    close(fd);
+    errno = saved;
+  }
+  FolderPin(const FolderPin&) = delete;
+  FolderPin& operator=(const FolderPin&) = delete;
+};
+
 // A read's own descriptor of an FSEvents watcher, a pending open as above. The guest may close or
 // replace its own while the read waits, whose number is then another file's.
 struct WatcherPin {
@@ -1420,18 +1443,19 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
     if (open_name == object_way) pinned = object.fd;
     creating = (lflags & O_CREAT) && access(open_name, F_OK) != 0;
   }
+  // The check judged a name, and the host looks every name up again: pin the folder the name's
+  // last component is in, through no link, and open the component inside it. A component
+  // swapped for a link after the check is then refused here (or no longer reachable), and an
+  // open that creates or truncates reaches the file the check judged, not another app's.
+  std::optional<FolderPin> held;
+  held.emplace(open_name);
+  if (held->fd == -2) {
+    stale = by_id.name_len && (held->err == ENOENT || held->err == ENOTDIR);
+    return Sys::fail(d::err(held->err));
+  }
+  if (held->fd >= 0) open_name = held->name;
   int fd = lock ? locked_open(th, open_name, lflags, create_mode, lock, creating, pinned)
                 : checked_write_open(open_name, lflags, create_mode, creating);
-  // The check judged a name, and the host looks every name up again: a component renamed to a
-  // link in between is followed by the open, which then holds another app's file. Ask the
-  // path once more, through no link, and keep the descriptor only if it is that same file.
-  // A path that went through a folder held by a descriptor (VolumePin, ObjectPin) is already
-  // that answer and is not asked again.
-  if (fd >= 0 && open_name == host_path && !path::open_reached_path(fd, host_path, follow)) {
-    close(fd);
-    stale = true;
-    return Sys::fail(d::ELOOP_);
-  }
   // The name became a link after the resolve: follow it the way the guest asked, by resolving
   // the path again, rather than answer ELOOP for a race the guest did not cause.
   if (fd < 0 && errno == ELOOP && follow) stale = true;

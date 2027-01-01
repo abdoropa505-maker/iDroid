@@ -403,24 +403,53 @@ static int walk_held(const char* host_path, int flags) {
   }
 }
 
-bool open_reached_path(int fd, const char* host_path, bool follow_last) {
-  const int last = O_PATH | O_CLOEXEC | (follow_last ? 0 : O_NOFOLLOW);
-  int held = -1;
+int pin_folder(const char* host_path, char* out, size_t cap, int* err) {
+  const char* slash = strrchr(host_path, '/');
+  if (!slash || slash == host_path || !slash[1]) return -1;  // the folder is "/", which cannot be swapped
+  char folder[kMax];
+  const int flen = snprintf(folder, sizeof folder, "%.*s", static_cast<int>(slash - host_path), host_path);
+  if (flen <= 0 || static_cast<size_t>(flen) >= sizeof folder) {
+    *err = ENAMETOOLONG;
+    return -2;
+  }
+  int dir;
+  if (!strncmp(folder, "/proc/self/fd/", 14)) {
+    // One of our own descriptors, not a name the guest can change.
+    dir = open(folder, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  } else {
+    dir = -1;
 #if defined(SYS_openat2) && defined(RESOLVE_NO_SYMLINKS)
-  struct open_how how{};
-  how.flags = static_cast<uint64_t>(last);
-  how.resolve = RESOLVE_NO_SYMLINKS;
-  held = static_cast<int>(syscall(SYS_openat2, AT_FDCWD, host_path, &how, sizeof how));
-  // ENOSYS and EPERM: a syscall filter that predates openat2 (direct_lookup above).
-  if (held < 0 && errno != ENOSYS && errno != EPERM) return false;
+    struct open_how how{};
+    how.flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+    how.resolve = RESOLVE_NO_SYMLINKS;
+    dir = static_cast<int>(syscall(SYS_openat2, AT_FDCWD, folder, &how, sizeof how));
+    // ENOSYS and EPERM: a syscall filter that predates openat2 (direct_lookup above). Walk it.
+    if (dir < 0 && errno != ENOSYS && errno != EPERM) {
+      *err = errno;
+      return -2;
+    }
 #endif
-  if (held < 0) held = walk_held(host_path, last | O_NOFOLLOW);
-  if (held < 0) return false;
-  struct stat a, b;
-  const bool same = fstat(held, &a) == 0 && fstat(fd, &b) == 0 &&
-                    a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-  close(held);
-  return same;
+    if (dir < 0) dir = walk_held(folder, O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  }
+  if (dir < 0) {
+    *err = errno;
+    return -2;
+  }
+  // Out of the guest's descriptor numbers (a spawn's file actions place descriptors by number).
+  const int high = fcntl(dir, F_DUPFD_CLOEXEC, 2000 /* fileport::kPrivate */);
+  const int e = errno;
+  close(dir);
+  if (high < 0) {
+    *err = e;
+    return -2;
+  }
+  const int olen = snprintf(out, cap, "/proc/self/fd/%d/%s", high, slash + 1);
+  if (olen < 0 || static_cast<size_t>(olen) >= cap) {
+    close(high);
+    *err = ENAMETOOLONG;
+    return -2;
+  }
+  return high;
 }
 
 const char* firmlink_root(const char* guest) {
