@@ -1453,7 +1453,12 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
     stale = by_id.name_len && (held->err == ENOENT || held->err == ENOTDIR);
     return Sys::fail(d::err(held->err));
   }
-  if (held->fd >= 0) open_name = held->name;
+  if (held->fd >= 0) {
+    open_name = held->name;
+    // The name resolves through this descriptor now, so it is the one a helper must keep:
+    // locked_open's child closes every inherited descriptor but the path's own folder.
+    pinned = held->fd;
+  }
   int fd = lock ? locked_open(th, open_name, lflags, create_mode, lock, creating, pinned)
                 : checked_write_open(open_name, lflags, create_mode, creating);
   // The name became a link after the resolve: follow it the way the guest asked, by resolving
