@@ -234,13 +234,13 @@ struct ParsedSig {
   uint32_t macho_sdk;
   uint64_t slice_offset;
   uint64_t superblob_file_off;  // file offset of CS_SuperBlob (for on-demand CS_OPS_BLOB)
-  uint64_t cd_file_off;         // file offset of chosen SHA-256 CodeDirectory (for on-demand CDHash)
+  uint64_t cd_file_off;         // file offset of the chosen CodeDirectory (for on-demand CDHash)
   uint32_t cd_flags;
   uint8_t cd_hash_type;  // of the CodeDirectory the cdhash is taken from (cs_blobs.h), 0: none
   uint8_t cdhash[20];
   bool has_cdhash;
-  uint32_t cd_off;     // byte offset of chosen SHA-256 CodeDirectory within superblob
-  uint32_t cd_len;     // byte length of chosen SHA-256 CodeDirectory
+  uint32_t cd_off;     // byte offset of the chosen CodeDirectory within superblob
+  uint32_t cd_len;     // byte length of the chosen CodeDirectory
   bool cd_pending;     // true when cdhash is deferred until ensure_cdhash()
   uint8_t* superblob;  // CS_SuperBlob (0xfade0cc0) when keep_superblob=true; nullptr otherwise
   uint32_t superblob_len;
@@ -396,15 +396,15 @@ inline bool replace_blob(uint8_t** dst, uint32_t* dst_len, const uint8_t* src, u
 }
 
 // Extracts the preferred CDHash (first 20 bytes) from a Mach-O LC_CODE_SIGNATURE
-// SuperBlob at `sig_file_offset` of `sig_size` bytes in `fd`. Returns true if found. A
-// SHA-256 CodeDirectory is preferred; without one, the first CodeDirectory of a hash type
-// a cdhash can be taken from is used (see cd_digest).
+// SuperBlob at `sig_file_offset` of `sig_size` bytes in `fd`. Returns true if found. The
+// CodeDirectory is chosen by hash strength the way XNU does (see cd_rank), so a SHA-384 one
+// wins over SHA-256, which wins over a truncated SHA-256 and SHA-1.
 inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
                             uint8_t cdhash_out[20]) {
   if (!cdhash_out || sig_size < 12 || sig_size > kMaxSigBytes) return false;
   uint8_t* blob = static_cast<uint8_t*>(malloc(sig_size));
   if (!blob) return false;
-      bool has_cdhash = false;
+  bool has_cdhash = false;
   if (pread_all(fd, blob, sig_size, sig_file_offset) && be32(blob) == 0xfade0cc0) {
     const uint32_t slen = be32(blob + 4);
     if (slen >= 12 && slen <= sig_size) {
@@ -412,6 +412,8 @@ inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
       const uint32_t max_count = (slen - 12) / 8;
       if (count > max_count) count = max_count;
       unsigned best_rank = 0;
+      uint32_t best_boff = 0, best_blen = 0;
+      uint8_t best_htype = 0;
       for (uint32_t k = 0; k < count; ++k) {
         const uint32_t type = be32(blob + 12 + k * 8);
         const uint32_t boff = be32(blob + 16 + k * 8);
@@ -422,12 +424,16 @@ inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
         if (magic == 0xfade0c02 && (type == 0 || (type >= 0x1000 && type < 0x1005))) {
           const uint8_t htype = blen > 37 ? b[37] : 0;
           const unsigned rank = cd_rank(htype);
-          if (rank > best_rank && cd_digest(htype, b, blen, cdhash_out)) {
+          if (rank > best_rank) {
             best_rank = rank;
-            has_cdhash = true;
+            best_boff = boff;
+            best_blen = blen;
+            best_htype = htype;
           }
         }
       }
+      // One hash, of the directory that won, rather than one per directory passed on the way.
+      if (best_rank) has_cdhash = cd_digest(best_htype, blob + best_boff, best_blen, cdhash_out);
     }
   }
   free(blob);
@@ -435,7 +441,7 @@ inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
 }
 
 // Reads the signature of a (thin or fat) arm64e Mach-O from `fd`.
-// When eager_cdhash is false, SHA-256 hashing of the CodeDirectory is deferred until
+// When eager_cdhash is false, hashing of the chosen CodeDirectory is deferred until
 // ensure_cdhash(s, fd) is called. When keep_superblob is false, the raw superblob is
 // freed immediately and only its file offsets/lengths are recorded for on-demand reads.
 inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true,
@@ -503,6 +509,7 @@ inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true
               s->cd_off = 0;
               s->cd_len = 0;
               s->cd_file_off = 0;
+              s->cd_hash_type = 0;
               s->has_cdhash = false;
               memset(s->cdhash, 0, sizeof s->cdhash);
               uint32_t count = be32(blob + 8);
