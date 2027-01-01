@@ -7,12 +7,13 @@
 // name up again, so a second thread of the same app can put a symbolic link where a component
 // was: the policy answers about the app's own file while the open reaches another app's, or a
 // file outside the guest root. O_NOFOLLOW keeps the last component out of it, and
-// path::open_reached_path() asks the whole path once more through no link, keeping the
-// descriptor only when it is the file the check judged.
+// path::pin_folder() holds the folder that component is in, through no link, so the open is
+// issued inside it: a component swapped after the check is refused, and an open that creates
+// or truncates reaches the file the check judged.
 //
 // Each case below drives the same primitives in the order two threads produce. It checks both
 // that the unguarded open really does reach the other file (otherwise the case proves nothing)
-// and that the guard refuses it.
+// and that the pin refuses it.
 //   scripts/test-host.sh
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -110,11 +111,10 @@ int main() {
     write_at(victim, "another app's data");
     char host[path::kMax];
     if (!resolve_and_judge(guest, host)) return 1;
-
-    const int clean = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    ok("the app's own file opens and the path still names it",
-       clean >= 0 && path::open_reached_path(clean, host, true));
-    if (clean >= 0) close(clean);
+    char pinned[path::kMax];
+    int err = 0;
+    const int pfd = path::pin_folder(host, pinned, sizeof pinned, &err);
+    ok("the folder the last component is in pins", pfd >= 0);
 
     unlink(host);
     if (symlink(victim.c_str(), host) != 0) perror("symlink");
@@ -123,19 +123,15 @@ int main() {
                          slurp(victim) == "overwritten";
     if (loose >= 0) close(loose);
     ok("the unguarded open reaches another app's file, so the case is real", reached);
-    const int again = open(host, O_WRONLY);
-    ok("the guard refuses the descriptor that reached it",
-       again >= 0 && !path::open_reached_path(again, host, true));
-    if (again >= 0) close(again);
     const int nofollow = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    ok("O_NOFOLLOW refuses the link itself", nofollow < 0);
+    ok("O_NOFOLLOW refuses the link the last component became", nofollow < 0);
     if (nofollow >= 0) close(nofollow);
+    if (pfd >= 0) close(pfd);
   }
 
   // 2. A folder above the last component takes a link's place instead: O_NOFOLLOW has nothing
-  //    to say about it, and only the whole path answers.
+  //    to say about it, and only holding the folder answers.
   {
-    write_at(H(std::string(kAppB) + "/Documents/secret"), "another app's data");
     const std::string guest = std::string(kAppA) + "/stage/dir/g";
     mkdir_p(H(std::string(kAppA) + "/stage/dir"));
     mkdir_p(H(std::string(kAppB) + "/dir"));
@@ -144,29 +140,56 @@ int main() {
     char host[path::kMax];
     if (!resolve_and_judge(guest, host)) return 1;
 
-    const int clean = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    ok("the app's own file opens and the path still names it",
-       clean >= 0 && path::open_reached_path(clean, host, true));
-    if (clean >= 0) close(clean);
-
-    // The other thread's step: the folder the last component is in becomes a link.
+    // The other thread's step first, with the folder not yet held: the pin must refuse it
+    // rather than hold what the link points at.
     rename(H(std::string(kAppA) + "/stage/dir").c_str(), H(std::string(kAppA) + "/stage/dir.old").c_str());
     if (symlink(H(std::string(kAppB) + "/dir").c_str(),
                 H(std::string(kAppA) + "/stage/dir").c_str()) != 0)
       perror("symlink");
+    char refused[path::kMax];
+    int err = 0;
+    const int lost = path::pin_folder(host, refused, sizeof refused, &err);
+    ok("a folder that became a link is refused, not held", lost == -2 && err == ELOOP);
+
     const int loose = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);  // O_NOFOLLOW does not help here
     const bool reached = loose >= 0 && write(loose, "overwritten", 11) == 11 &&
                          slurp(H(std::string(kAppB) + "/dir/g")) == "overwritten";
     if (loose >= 0) close(loose);
     ok("the unguarded open reaches another app's file through the swapped folder", reached);
-    const int again = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    ok("the guard refuses the descriptor that reached it",
-       again >= 0 && !path::open_reached_path(again, host, true));
-    if (again >= 0) close(again);
   }
 
-  // 3. The same swap, with a folder outside the guest root as its target: the name the check
-  //    judged is in the guest, and the open reaches a file the guest has no name for.
+  // 3. The folder is held first, then swapped: the open is issued inside the folder the check
+  //    judged, so the other app's file is neither written nor truncated.
+  {
+    const std::string guest = std::string(kAppA) + "/stage/pin/keep";
+    mkdir_p(H(std::string(kAppA) + "/stage/pin"));
+    write_at(H(guest), "mine");
+    write_at(H(std::string(kAppB) + "/dir/keep"), "another app's data");
+    char host[path::kMax];
+    if (!resolve_and_judge(guest, host)) return 1;
+    char pinned[path::kMax];
+    int err = 0;
+    const int pfd = path::pin_folder(host, pinned, sizeof pinned, &err);
+    ok("the folder pins before the swap", pfd >= 0);
+
+    rename(H(std::string(kAppA) + "/stage/pin").c_str(), H(std::string(kAppA) + "/stage/pin.old").c_str());
+    if (symlink(H(std::string(kAppB) + "/dir").c_str(), H(std::string(kAppA) + "/stage/pin").c_str()) != 0)
+      perror("symlink");
+    if (pfd >= 0) {
+      const int held = open(pinned, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+      if (held >= 0) close(held);
+      ok("the open through the held folder truncates the app's own file",
+         slurp(H(std::string(kAppA) + "/stage/pin.old/keep")).empty());
+      ok("the other app's file is not truncated", slurp(H(std::string(kAppB) + "/dir/keep")) == "another app's data");
+    }
+    const int loose = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+    const bool truncated = loose >= 0 && slurp(H(std::string(kAppB) + "/dir/keep")).empty();
+    if (loose >= 0) close(loose);
+    ok("the unguarded open truncates the other app's file, so the case is real", truncated);
+    if (pfd >= 0) close(pfd);
+  }
+
+  // 4. The same, with a folder outside the guest root as the target.
   {
     char outside[path::kMax];
     snprintf(outside, sizeof outside, "%s/opentest-outside.XXXXXX", tmp);
@@ -180,19 +203,24 @@ int main() {
     write_at(H(guest), "mine");
     char host[path::kMax];
     if (!resolve_and_judge(guest, host)) return 1;
+    char pinned[path::kMax];
+    int err = 0;
+    const int pfd = path::pin_folder(host, pinned, sizeof pinned, &err);
+    ok("the folder pins before the swap", pfd >= 0);
 
     rename(H(std::string(kAppA) + "/stage/out").c_str(), H(std::string(kAppA) + "/stage/out.old").c_str());
     if (symlink(outside, H(std::string(kAppA) + "/stage/out").c_str()) != 0) perror("symlink");
+    if (pfd >= 0) {
+      const int held = open(pinned, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+      if (held >= 0) close(held);
+      ok("the host file outside the guest root is not truncated", slurp(std::string(outside) + "/h") == "host file");
+    }
     const int loose = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    const bool reached = loose >= 0 && write(loose, "outside", 7) == 7 &&
-                         slurp(std::string(outside) + "/h") == "outside";
+    const bool truncated = loose >= 0 && slurp(std::string(outside) + "/h").empty();
     if (loose >= 0) close(loose);
-    ok("the unguarded open reaches a host file outside the guest root", reached);
-    const int again = open(host, O_WRONLY | O_TRUNC | O_NOFOLLOW);
-    ok("the guard refuses the descriptor that reached it",
-       again >= 0 && !path::open_reached_path(again, host, true));
-    if (again >= 0) close(again);
-    unlink(outside);
+    ok("the unguarded open truncates the host file, so the case is real", truncated);
+    if (pfd >= 0) close(pfd);
+    unlink((std::string(outside) + "/h").c_str());
     rmdir(outside);
   }
 
@@ -200,7 +228,7 @@ int main() {
   snprintf(cleanup, sizeof cleanup, "rm -rf %s", g_root);
   if (system(cleanup) != 0) fprintf(stderr, "cleanup failed\n");
   printf("opentoctou: %s\n", g_bad ? "a name changed under the check still reaches its target"
-                                   : "the file the open reaches is the file the check judged");
+                                   : "the open reaches the file the check judged");
   return g_bad == 0 ? 0 : 1;
 }
 
