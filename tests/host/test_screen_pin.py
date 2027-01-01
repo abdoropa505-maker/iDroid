@@ -24,7 +24,7 @@ def method(signature: str) -> str:
 HARNESS = """
 public class Pin {
     static final int LOCK_TASK_MODE_NONE = 0;
-    boolean resumed = true, pinAttemptedThisVisit, unpinnedThisVisit, pinnedNow;
+    boolean resumed = true, pinAttemptedThisVisit, pinnedNow;
     int asked, toasts;
     RuntimeException refusal;
     boolean hasWindowFocus() { return true; }
@@ -76,7 +76,7 @@ public class Pin {
         check(manual.asked == 1, "the automatic request was refused");
         manual.refusal = null;
         manual.toggleScreenPin();
-        check(manual.asked == 2 && !manual.unpinnedThisVisit, "the manual request was taken");
+        check(manual.asked == 2 && manual.pinAttemptedThisVisit, "the manual request was taken");
         manual.maybePinScreen();
         check(manual.asked == 2, "focus returning does not ask again after a manual pin");
 
@@ -86,17 +86,19 @@ public class Pin {
         check(pinned.asked == 1, "the first attempt is made");
         pinned.maybePinScreen();
         check(pinned.asked == 1, "a pin that worked is not asked again");
-        // The user's own unpin is the visit's, and a pin again clears it.
+        // The user's own unpin does not rearm the asking: the visit's attempt stays spent, so a
+        // restore cannot pin again on its own. Both facts come from the code, not from the test:
+        // maybePinScreen() spends the attempt, and toggleScreenPin()'s unpin must not clear it.
         Pin off = new Pin();
-        off.pinnedNow = true;
-        off.toggleScreenPin();
-        check(off.unpinnedThisVisit, "the user's unpin is remembered for the visit");
+        off.maybePinScreen();
+        check(off.asked == 1 && off.pinAttemptedThisVisit, "the first attempt is made and spent");
+        off.pinnedNow = true;   // Android now reports the panel as pinned
+        off.toggleScreenPin();  // the user unpins it
+        check(off.pinAttemptedThisVisit, "the user's unpin keeps the visit's attempt spent");
         off.pinnedNow = false;
-        off.toggleScreenPin();
-        check(!off.unpinnedThisVisit, "pinning again clears it");
-        // A restored visit keeps the guard, whichever process wrote the bundle: the user's unpin
-        // and Android's own swipe-and-hold both leave pin_attempted set and pin_unpinned clear, so
-        // the guard cannot hang on that flag.
+        off.maybePinScreen();
+        check(off.asked == 1, "an unpinned visit does not ask again on its own");
+        // A restored visit keeps the guard, whichever process wrote the bundle.
         check(restorePinAttempted(true, true), "a restored visit keeps the attempt");
         check(!restorePinAttempted(true, false), "nothing restores an attempt never made");
         check(!restorePinAttempted(false, true), "no bundle, no attempt");
