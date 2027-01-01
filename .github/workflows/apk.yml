@@ -84,13 +84,19 @@ jobs:
   ios:
     needs: ios-kept
     if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: xcode-27
+    # Diagnostic branch: the lab's xcode-27 runner does not exist on a fork, so this runs on the
+    # hosted macOS image and takes whatever Xcode it carries when XCODE_VERSION is not there.
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Xcode
         run: |
           DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            DEVELOPER_DIR="$(xcode-select -p)"
+            echo "Xcode ${XCODE_VERSION} is not on this runner; using $DEVELOPER_DIR"
+          fi
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
 

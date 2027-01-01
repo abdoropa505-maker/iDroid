@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 22:50:00 +0200
+Subject: [PATCH] Runtime: say at start whether transient memory types exist
+
+A log line at device creation prints how many memory types are device-local and
+how many are lazily allocated, so a run's log answers whether transient (and so
+memoryless) backing exists on the driver in use.
+
+iDroid: diagnostic for #6437
+Upstream-Status: Pending
+Signed-off-by: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/device.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index b14acdb..7bfc120 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -1195,6 +1195,12 @@ impl Device {
+                 (kind.property_flags).contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+             });
+         let lazily_allocated = crate::texture::lazily_allocated_memory_types(&capabilities.memory);
++        // Said once at start so a log shows whether transient (lazily allocated) backing exists.
++        eprintln!(
++            "metal2vulkan: device: lazily_allocated_memory_types={} device_local_memory_types={}",
++            lazily_allocated.len(),
++            device_local.len()
++        );
+ 
+         let buffer_memory = floor::uncompressed(&capabilities, memory_types);
+ 
