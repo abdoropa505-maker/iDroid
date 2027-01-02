@@ -12,8 +12,9 @@
 //
 // close, dup2 and dup3 already answer EBADF for a fileport endpoint (bsd.cpp). A descriptor the
 // guest may not close or replace is one it may not read either, so this asks the same of the
-// calls that carry bytes: EBADF, not the queue's answer. fcntl and fstat are not among them: a
-// guest probing a slot with fcntl(F_GETFD) still gets the kernel's answer.
+// calls that carry bytes, and shutdown, which ends a side of the queue: EBADF, not the queue's
+// answer. fcntl and fstat are not among them: a guest probing a slot with fcntl(F_GETFD) still
+// gets the kernel's answer.
 //
 // A syscall test: the whole kernel is linked but its main (scripts/test-host.sh
 // link_syscall_test), so the calls run against the real descriptor table.
@@ -69,6 +70,9 @@ int main() {
          -darwin::EBADF_);
   // The guard refuses before the message is looked at, so this builds none.
   expect("recvmsg on a fileport endpoint is refused", result(call(B_recvmsg, endpoint, 0, 0)),
+         -darwin::EBADF_);
+  // No byte moves, but a side of the queue ends: the relay every task inherits would see EPIPE.
+  expect("shutdown on a fileport endpoint is refused", result(call(B_shutdown, endpoint, 2)),
          -darwin::EBADF_);
 
   // The kernel log sits at kLogFd, below kPrivate: the range the old guard stopped at is where

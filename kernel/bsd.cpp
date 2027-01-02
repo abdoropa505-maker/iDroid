@@ -4669,6 +4669,9 @@ static bool moves_bytes(int n) {
     case B_recvfrom: case B_recvfrom_nocancel:
     case B_sendmsg: case B_sendmsg_nocancel: case B_sendmsg_x:
     case B_sendto: case B_sendto_nocancel: case B_sendfile: case B_ioctl:
+    // Not a byte moved, but a side of the socketpair ended: shutdown on a queue the kernel
+    // inherits gives the relay EPIPE or EOF, which takes the kernel's own channel down.
+    case B_shutdown:
       return true;
     default: return false;
   }
