@@ -321,8 +321,12 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         }
 
         private boolean isHandoffSpentLocked(boolean routeUp, int session) {
-            return handoffTarget != null && handoffTarget.requested() && !joining()
-                    && (handoffTarget.requestSpent() || (!routeUp && session == 0));
+            if (handoffTarget == null || !handoffTarget.requested() || joining()) return false;
+            // The session has to be read after the request is observed: a read taken before the
+            // handler stored the first request answers 0, and that zero would mark a live handoff
+            // spent. A zero that arrives while the request is already there is read again here.
+            if (session == 0) session = CarPlay.requestSession();
+            return handoffTarget.requestSpent() || (!routeUp && session == 0);
         }
 
         boolean isHandoffSpent() {
@@ -554,10 +558,13 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         // only if the snapshot still holds. A moved snapshot is retried, and the third
         // attempt answers unverified, so -1 still means a lost link and never a race.
         int keySize() {
-            for (int attempt = 0; ; attempt++) {
-                Integer size = keySizeSnapshot(attempt < 2);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                Integer size = keySizeSnapshot(true);
                 if (size != null) return size;
             }
+            // The snapshot kept moving through every attempt, so the answer describes a socket that
+            // is no longer the session's. Defer to the next poll instead of reporting a lost link.
+            return 0;
         }
 
         /** The key size for one snapshot, or null when the snapshot moved and must be retried. */
@@ -579,9 +586,14 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             }
             BluetoothDevice device = peer;
             if (window > 0) {
-                if (device == null || device.getBondState() != BluetoothDevice.BOND_BONDED) return -1;
-                if (Build.VERSION.SDK_INT >= 37 && device.getBondStatus(BluetoothDevice.TRANSPORT_BREDR) == null)
+                // The bond and encryption queries talk to the stack, so a failure here can describe a
+                // socket that has since been replaced; that failure says nothing about the session.
+                if (device == null || device.getBondState() != BluetoothDevice.BOND_BONDED
+                        || (Build.VERSION.SDK_INT >= 37
+                            && device.getBondStatus(BluetoothDevice.TRANSPORT_BREDR) == null)) {
+                    if (replacedSince(verify, staged, active)) return null;
                     return -1;
+                }
                 long ticket = handoffTickets.incrementAndGet();
                 boolean routeUp = CarPlay.route() != null;
                 int session = CarPlay.requestSession();
@@ -593,8 +605,10 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                     if (joining() || (!spent && (routeUp || session != 0))) {
                         reattachUntil = SystemClock.elapsedRealtime() + REATTACH_WINDOW_MS;
                     } else if (spent && socket == null && pendingSocket == null) {
+                        if (replacedSince(verify, staged, active)) return null;
                         return -1;
                     } else if (SystemClock.elapsedRealtime() >= reattachUntil) {
+                        if (replacedSince(verify, staged, active)) return null;
                         return -1;
                     }
                     // No live RFCOMM channel is attached during the reattach wait; live
@@ -746,6 +760,12 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                 activeReader = reader;
             }
             if (activeReader != null) activeReader.pump();
+            // Only a staged replacement needs the stack; ask for it after the drain, and revalidate
+            // under the lock once the answers are in, so a plain pump costs no ConnectivityManager
+            // query at all.
+            synchronized (stateLock) {
+                if (closed || pendingSocket == null) return;
+            }
             BluetoothSocket superseded = null;
             BluetoothSocket droppedPending = null;
             long ticket = handoffTickets.incrementAndGet();
