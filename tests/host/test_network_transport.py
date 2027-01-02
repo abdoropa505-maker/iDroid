@@ -80,11 +80,13 @@ STUBS.update({
         public int getPrefixLength() { return prefix; }
     """,
     "android.net.RouteInfo": """
-        public static final int RTN_UNICAST=1;
-        public int getType() { return RTN_UNICAST; }
+        public static final int RTN_UNICAST=1, RTN_UNREACHABLE=7;
+        public int getType() { return type; }
         private IpPrefix prefix=new IpPrefix();
+        private int type=RTN_UNICAST;
         public RouteInfo() {}
         public RouteInfo(String address, int bits) { prefix=new IpPrefix(address,bits); }
+        public RouteInfo(String address, int bits, int kind) { prefix=new IpPrefix(address,bits); type=kind; }
         public boolean isDefaultRoute() { return prefix.getPrefixLength()==0; }
         public IpPrefix getDestination() { return prefix; }
         public java.net.InetAddress getGateway() { return null; }
@@ -384,11 +386,35 @@ public class TransportReplay {
         p.routes = java.util.Arrays.asList(v4, new RouteInfo("::", 0));
         cm.primary.onLinkPropertiesChanged(net, p);
         expectLink(0x0727, ip, dns);
+        // Case 1: the default network lists no IPv4 route at all, and Linux confirms it routes
+        // Internet traffic from this link's own address. That is a direct default, and the
+        // bridge takes it as one.
+        NetworkLink.setLinuxSourceForTest(() -> new byte[] {(byte) 192, 0, 2, 3});
         p.routes = Collections.emptyList();
         cm.primary.onLinkPropertiesChanged(net, p);
-        // A default network with no IPv4 route at all: its own address is the route Linux takes,
-        // so it is the default route, and the bridge takes it as one.
         expectRoute(0x07a7, true, true);
+        // Case 2: an assigned address with no route, and Linux routes from somewhere else:
+        // the address is not a default, and no bridge without a default.
+        NetworkLink.setLinuxSourceForTest(() -> new byte[] {(byte) 198, 51, 100, 9});
+        cm.primary.onLinkPropertiesChanged(net, p);
+        expectNoDefaultRoute();
+        // Case 2b: the probe answers nothing at all (failure or timeout): still no default.
+        NetworkLink.setLinuxSourceForTest(() -> null);
+        cm.primary.onLinkPropertiesChanged(net, p);
+        expectNoDefaultRoute();
+        // Case 3: an explicitly unreachable default is negative information. It is not a route,
+        // but it is also not an empty route list, so the address alone must not become one and
+        // the probe is not even asked.
+        final boolean[] asked = {false};
+        NetworkLink.setLinuxSourceForTest(() -> {
+            asked[0] = true;
+            return new byte[] {(byte) 192, 0, 2, 3};
+        });
+        p.routes = Collections.singletonList(new RouteInfo("0.0.0.0", 0, RouteInfo.RTN_UNREACHABLE));
+        cm.primary.onLinkPropertiesChanged(net, p);
+        expectNoDefaultRoute();
+        if (asked[0]) throw new AssertionError("probe asked for an explicit unreachable default");
+        NetworkLink.setLinuxSourceForTest(null);
         p.routes = Collections.singletonList(new RouteInfo("128.0.0.0", 1));
         cm.primary.onLinkPropertiesChanged(net, p);
         // One route covering half of the space is no default route, and the bridge needs one.

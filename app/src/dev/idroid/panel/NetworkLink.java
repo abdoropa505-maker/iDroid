@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.channels.FileChannel;
@@ -28,6 +29,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -270,6 +275,70 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return false;
     }
 
+    // An explicitly unreachable default is negative information: the network says there is no
+    // path, so its address alone must not become one. API 33 is the first with a route type;
+    // older releases cannot tell an unreachable default from a usable one at all.
+    private static boolean hasUnreachableV4Default(LinkProperties lp) {
+        if (lp == null || Build.VERSION.SDK_INT < 33) return false;
+        for (RouteInfo r : lp.getRoutes()) {
+            if (r.getType() != RouteInfo.RTN_UNREACHABLE) continue;
+            if (r.getDestination() == null) continue;
+            if (!(r.getDestination().getAddress() instanceof Inet4Address)) continue;
+            if (r.getDestination().getPrefixLength() == 0) return true;
+        }
+        return false;
+    }
+
+    // The address Linux itself selects as the source for Internet traffic, or null when it
+    // cannot be had. The kernel makes the same call to decide the guest's source
+    // (kernel/bsd_if.cpp:120: a UDP connect to TEST-NET-1, which sends no packet, then
+    // getsockname). Asking here turns "the link has an address" into evidence that Linux
+    // routes from it. Runs off the caller's thread under a short timeout: a probe that hangs
+    // or fails answers nothing, and a link with no answer keeps no default route.
+    interface LinuxSource { byte[] get(); }
+
+    private static final int PROBE_TIMEOUT_MS = 200;
+    private static final ExecutorService PROBE =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "ipv4-source");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private static volatile LinuxSource linuxSource = NetworkLink::probeLinuxSource;
+
+    // The replay test answers here instead of reaching the network.
+    static void setLinuxSourceForTest(LinuxSource probe) {
+        linuxSource = probe != null ? probe : NetworkLink::probeLinuxSource;
+    }
+
+    static byte[] probeLinuxSource() {
+        Future<byte[]> answer = null;
+        try {
+            answer = PROBE.submit(() -> {
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.connect(InetAddress.getByAddress(new byte[] {(byte) 192, 0, 2, 1}), 80);
+                    InetAddress local = socket.getLocalAddress();
+                    return local instanceof Inet4Address ? local.getAddress() : null;
+                }
+            });
+            return answer.get(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            if (answer != null) answer.cancel(true);
+            return null;
+        }
+    }
+
+    // True only when Linux selects one of this link's own IPv4 addresses as its source.
+    private static boolean linuxRoutesFrom(LinkProperties properties) {
+        byte[] source = linuxSource.get();
+        if (source == null || source.length != 4) return false;
+        for (LinkAddress a : properties.getLinkAddresses()) {
+            if (a.getAddress() instanceof Inet4Address
+                    && Arrays.equals(a.getAddress().getAddress(), source)) return true;
+        }
+        return false;
+    }
+
     private List<LinkSnapshot> collectOrderedLinkProperties() {
         List<LinkSnapshot> out = new ArrayList<>();
         LinkedHashSet<Network> seen = new LinkedHashSet<>();
@@ -431,8 +500,15 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             try (DataOutputStream out = new DataOutputStream(bytes)) {
                 for (LinkSnapshot snapshot : snapshots) {
                     LinkProperties properties = snapshot.properties;
+                    // An assigned address is not a route. When the default network lists no
+                    // usable IPv4 route at all, its address is a default route only if Linux
+                    // confirms it routes Internet traffic from that address; an explicit or
+                    // partial route keeps its own answer, and no confirmation means no default.
+                    boolean addressOnly = snapshot.systemDefault && !hasFullV4Default(properties)
+                            && !hasV4Route(properties) && hasV4Address(properties)
+                            && !hasUnreachableV4Default(properties);
                     boolean hasDefault = hasFullV4Default(properties)
-                            || (snapshot.systemDefault && !hasV4Route(properties) && hasV4Address(properties));
+                            || (addressOnly && linuxRoutesFrom(properties));
                     int routeFlags = snapshot.flags | (hasDefault ? 1 : 0);
                     if (useDnsBridge(snapshot, hasDefault)) routeFlags |= DNS_BRIDGE_ONLY;
                     byte[] gateway = hasDefault ? selectDefaultGateway(properties.getRoutes()) : new byte[4];
