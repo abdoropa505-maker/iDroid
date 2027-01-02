@@ -3785,6 +3785,22 @@ bool is_internal_exec_fd(int fd) {
          is_open_receiver(fd) || net_is_internal_fd(fd);
 }
 
+// Whether `fd` is a descriptor of the kernel's own, which the guest does not name by number.
+// A negative number is not one: it is the syscall's own error to give, as before.
+bool is_kernel_fd(int fd) {
+  if (fd < 0) return false;
+  // Families placed below fileport::kPrivate: the kernel log, the fileport queues every task
+  // inherits, and the process image.
+  if (fd == kLogFd || fileport::is_internal_fd(fd) || proc::is_image_fd(fd)) return true;
+  // Everything else the kernel holds sits at fileport::kPrivate and above. The two that name a
+  // descriptor of the host's (a collector's or a clock's, its pidfd) are asked only there, since
+  // the host's numbers are its own and can be small.
+  if (fd < fileport::kPrivate) return false;
+  return is_open_receiver(fd) || gpu::is_host_pidfd(fd) || gpu::is_internal_fd(fd) ||
+         kevent::is_internal_fd(fd) || net_is_internal_fd(fd) || wifi::is_internal_fd(fd) ||
+         torch::is_internal_fd(fd) || hostlink::is_internal_fd(fd);
+}
+
 void reconcile_exec_fd(int fd) {
   if (fd < 0) return;
   int fl = fcntl(fd, F_GETFD);
@@ -4658,9 +4674,11 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
 }
 
 Sys bsd(Ctx& c, int n, const uint64_t* a) {
-  if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
-      (is_open_receiver(a[0]) || gpu::is_host_pidfd(static_cast<int>(a[0]))))
-    return Sys::fail(d::EBADF_);
+  // A descriptor of the kernel's own is not the guest's to use by number. is_kernel_fd holds the
+  // one list; close, dup2 and dup3 already refuse these, and a call that reads, writes or sets an
+  // option on one must answer the same, or a guest reaches the relay's packets and the
+  // descriptors they carry.
+  if (takes_fd(n) && is_kernel_fd(static_cast<int>(a[0]))) return Sys::fail(d::EBADF_);
   switch (n) {
     case B_exit: do_exit(static_cast<int>(a[0]));
     case B_read: case B_read_nocancel: {
