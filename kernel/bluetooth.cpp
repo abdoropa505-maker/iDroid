@@ -46,6 +46,7 @@ struct Controller {
   bool enhanced_complete = false, listed = false;
   uint8_t filter[7]{};
   Clock::time_point inquiry = never;
+  Clock::time_point accessory_retry = never;
 
   // Command Complete contains one status byte followed by at most 251
   // bytes of return parameters.
@@ -1023,12 +1024,19 @@ void* serve(void* opaque) {
     if (searching != state.inquiring()) {
       if (inquiry >= 0) close(inquiry);
       inquiry = state.inquiring() && classic.stage != ClassicPairing::Paging ? connect_panel('I') : -1;
-      if (inquiry >= 0 && wireless_iap) {
-        // A displayed accessory can be selected after Inquiry Complete.
-        // Keep its lifetime separate from the scan, up to reset or teardown.
-        pollfd watch{accessory, POLLIN, 0};
-        if (accessory >= 0 && poll(&watch, 1, 0) > 0) close(std::exchange(accessory, -1));
-        if (accessory < 0) accessory = connect_panel('J');
+    }
+    // The CarPlay listener does not wait for an Inquiry. The guest asks for it whenever it
+    // wants the Wireless iAP listener up, and iOS repeats the request about every 47 seconds
+    // while it is refused. Offer it while the guest has page scan on or an Inquiry running,
+    // and after a refusal try again at most once a second.
+    if (wireless_iap && (state.inquiring() || (state.page_scan & 2))) {
+      // A displayed accessory can be selected after Inquiry Complete.
+      // Keep its lifetime separate from the scan, up to reset or teardown.
+      pollfd watch{accessory, POLLIN, 0};
+      if (accessory >= 0 && poll(&watch, 1, 0) > 0) close(std::exchange(accessory, -1));
+      if (accessory < 0 && Clock::now() >= accessory_retry) {
+        accessory = connect_panel('J');
+        if (accessory < 0) accessory_retry = Clock::now() + std::chrono::seconds(1);
       }
     }
     if (active != state.discovering()) {
