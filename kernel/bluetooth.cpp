@@ -1025,13 +1025,10 @@ void* serve(void* opaque) {
       if (inquiry >= 0) close(inquiry);
       inquiry = state.inquiring() && classic.stage != ClassicPairing::Paging ? connect_panel('I') : -1;
     }
-    // The CarPlay listener does not wait for an Inquiry. The guest asks for it whenever it
-    // wants the Wireless iAP listener up, and iOS repeats the request about every 47 seconds
-    // while it is refused. Offer it while the guest has page scan on or an Inquiry running,
-    // and after a refusal try again at most once a second.
-    if (wireless_iap && (state.inquiring() || (state.page_scan & 2))) {
-      // A displayed accessory can be selected after Inquiry Complete.
-      // Keep its lifetime separate from the scan, up to reset or teardown.
+    // A refused listener is offered again while the guest is still inquiring, at most once a
+    // second: iOS asks for it about every 47 seconds, and waiting for the next Inquiry to start
+    // meant the Wireless iAP listener stayed down for the rest of this one.
+    if (wireless_iap && state.inquiring()) {
       pollfd watch{accessory, POLLIN, 0};
       if (accessory >= 0 && poll(&watch, 1, 0) > 0) close(std::exchange(accessory, -1));
       if (accessory < 0 && Clock::now() >= accessory_retry) {
