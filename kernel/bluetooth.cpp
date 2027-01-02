@@ -46,7 +46,6 @@ struct Controller {
   bool enhanced_complete = false, listed = false;
   uint8_t filter[7]{};
   Clock::time_point inquiry = never;
-  Clock::time_point accessory_retry = never;
 
   // Command Complete contains one status byte followed by at most 251
   // bytes of return parameters.
@@ -817,6 +816,7 @@ void* serve(void* opaque) {
   int power = connect_panel('P');
   if (power >= 0) close(power);
   int scan = -1, inquiry = -1, visibility = -1, accessory = -1;
+  Clock::time_point accessory_retry = never;
   bool offered = false, waiting = false;
   ClassicPairing classic;
   Central central;
