@@ -126,7 +126,9 @@ final class FirmwareInstall {
         status.startedAt = System.nanoTime();
         status.error = null;
         status.phase = Phase.RUNNING;
-        File home = Kernel.home(context), root = new File(home, "root"), staging = staging(context);
+        // The device pinned when this install was accepted: its home, its root, its staging and
+        // its images, whatever the app is set to by the time this runs.
+        File home = device.home(context), root = new File(home, "root"), staging = FirmwareStaging.dir(home);
         File firmware = FirmwareDownload.dir(context, device);
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
@@ -207,7 +209,7 @@ final class FirmwareInstall {
             process = null;
             if (socketPath != null) socketPath.delete();
             if (local != null)
-                new File(FirmwareDownload.dir(context), device.deviceTree() + ".local").delete();
+                new File(firmware, device.deviceTree() + ".local").delete();
             // fwprep starts again from an empty staging, so what it unpacked is of no use once it
             // fails: free it, or the guide's storage check counts it against the retry.
             if (status.phase != Phase.DONE) deleteTree(staging);
