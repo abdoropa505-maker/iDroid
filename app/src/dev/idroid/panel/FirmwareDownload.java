@@ -87,8 +87,13 @@ final class FirmwareDownload {
     private String etag;
 
     FirmwareDownload(Context c, boolean anyNetwork) {
+        this(c, anyNetwork, Device.current(c));
+    }
+
+    /** For a caller that pinned the device already: what is downloaded is that device's. */
+    FirmwareDownload(Context c, boolean anyNetwork, Device device) {
         context = c.getApplicationContext();
-        device = Device.current(context);
+        this.device = device;
         rangeConnections = FirmwareConnectionChooser.get(context);
         connectTimeoutMs = 20000;
         readTimeoutMs = 30000;

@@ -107,9 +107,11 @@ public final class DownloadService extends Service {
         // Pin the device: what is downloaded and whether a root is in place are this device's
         // files, and Device.current is the app's device now, which a switch changes under a
         // service that keeps running.
-        final Device pinned = device = Device.current(this);
+        final boolean starting = running == null;
+        final Device pinned = starting ? Device.current(this) : device;
+        if (starting) device = pinned;
         // The first foreground notification is built before the worker starts.
-        if (running == null) {
+        if (starting) {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
         }
@@ -117,7 +119,7 @@ public final class DownloadService extends Service {
         // exists. On the first start after the process was killed the field is still 0, so it is
         // set here from the same read that will build the download: this is the one place where
         // reading the current device is right, because it is the instant the device is decided.
-        if (running == null && !cleanup && local == null)
+        if (starting && !cleanup && local == null)
             FirmwareDownload.status.total = pinned.downloadTotal();
         try {
             // Name the manifest's type: some Android 17 phones take a foreground service started
@@ -133,7 +135,7 @@ public final class DownloadService extends Service {
         }
         if (running != null) return START_NOT_STICKY;
         final FirmwareDownload d = new FirmwareDownload(this,
-                intent != null && intent.getBooleanExtra(ANY_NETWORK, false));
+                intent != null && intent.getBooleanExtra(ANY_NETWORK, false), pinned);
         running = d;
         cancelled = false;
         try {
@@ -154,7 +156,7 @@ public final class DownloadService extends Service {
                         main.post(() -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show());
                     } else if (local != null) {
                         installing = new FirmwareInstall(this, local, pinned);
-                        if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
+                        if (!cancelled && !Kernel.hasFirmware(this, pinned)) installing.run();
                     } else {
                         if (!FirmwareDownload.downloaded(this, pinned)) d.run();
                         else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
