@@ -16,6 +16,7 @@
 #include <sys/sysmacros.h>
 #include <sys/statfs.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -3329,60 +3330,91 @@ int chown_fd_or_path(const char* hp, int fd, uint32_t uid, uint32_t gid, bool fo
 
 // chmod/fchmod/fchmodat/chmod_extended mode writer coordinated with chown via AttrHold.
 // Keeps d::set_guest_mode lock-free so callers already holding AttrHold (do_setattrlist) do not
-// acquire the stripe recursively.
-int chmod_fd_or_path(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir = false) {
+// acquire the stripe recursively. The file is authorized and changed through one held
+// reference, never through a name looked up twice.
+static int chmod_through_reference(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir,
+                                   bool borrow);
+
+// A full descriptor table must not take chmod or fchmod away, and it must not make the call
+// read one file and change another. The work goes to a helper whose own table has the slot: it
+// opens the file once and both authorizes and changes that reference, so a rename of the name or
+// a replacement of the caller's descriptor in between cannot move the mode to another file.
+static int chmod_in_private_table(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir) {
+  struct Request {
+    const char* hp;
+    int fd;
+    uint32_t mode;
+    bool follow;
+    bool as_dir;
+    int result;
+  } request{hp, fd, mode, follow, as_dir, d::EMFILE_};
+  auto run = [](void* arg) -> int {
+    auto& r = *static_cast<Request*>(arg);
+    // This table's lowest slot, not the caller's: the open below needs one and the caller had
+    // none to lend. The descriptor table is not shared with the caller, only its memory.
+    close(0);
+    shm::clear_tid_cache();
+    r.result = chmod_through_reference(r.hp, r.fd, r.mode, r.follow, r.as_dir, false);
+    return 0;
+  };
+  alignas(16) char stack[16384];
+  const int pid = proc::clone_helper(run, stack + sizeof stack, CLONE_VM | CLONE_VFORK, &request);
+  shm::clear_tid_cache();
+  if (pid < 0) return d::EMFILE_;
+  int status = 0, result;
+  do result = proc::wait_helper(pid, &status); while (result < 0 && errno == EINTR);
+  if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return d::EIO_;
+  return request.result;
+}
+
+static int chmod_through_reference(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir,
+                                   bool borrow) {
   const bool by_fd = hp == nullptr;
   int held = by_fd
                  ? hold_file(fd)
                  : open(hp, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW) |
                                 (as_dir ? O_DIRECTORY : 0));
-  // A full descriptor table must not take chmod or fchmod away: without the held reference the
-  // name, or the caller's own descriptor, is authorized and changed as it was before.
-  const bool table_full = held < 0 && (errno == EMFILE || errno == ENFILE);
-  if (held < 0 && !table_full) return by_fd ? d::EBADF_ : d::err(errno);
-  const bool by_ref = by_fd || held >= 0;
-  const int ref = held >= 0 ? held : fd;
-  if (by_ref ? d::is_read_only_fd(ref) : d::is_read_only_host_path(hp)) {
-    if (held >= 0) close(held);
+  if (held < 0) {
+    if (borrow && (errno == EMFILE || errno == ENFILE))
+      return chmod_in_private_table(hp, fd, mode, follow, as_dir);
+    return by_fd ? d::EBADF_ : d::err(errno);
+  }
+  if (d::is_read_only_fd(held)) {
+    close(held);
     return d::EROFS_;
   }
   struct stat st;
-  const int sres = by_ref ? fstat(ref, &st) : (follow ? stat(hp, &st) : lstat(hp, &st));
-  if (sres != 0) {
-    int e = d::err(errno);
-    if (held >= 0) close(held);
+  if (fstat(held, &st) != 0) {
+    const int e = d::err(errno);
+    close(held);
     return e;
   }
   char proc_path[32];
-  if (by_ref) path::format_proc_self_fd(proc_path, sizeof proc_path, ref);
+  path::format_proc_self_fd(proc_path, sizeof proc_path, held);
   int r;
   {
     AttrHold attr_hold(st);
     // A held file is read through its own descriptor: /proc/self/fd/N is a link to it, so the
     // guest owner and mode are read following that link even when the call asked for no-follow.
     // A link the call named keeps its own metadata.
-    d::apply_guest_mode(st, by_ref ? proc_path : hp, -1, by_ref ? !S_ISLNK(st.st_mode) : follow);
+    d::apply_guest_mode(st, proc_path, -1, !S_ISLNK(st.st_mode));
     // The mode is the owner's or the superuser's to set, and the set-group-ID bit needs the
     // caller in the file's group (cred.h chmod_denied), against the owner the guest is told the
     // file has.
     const proc::Cred& cr = proc::cred();
     if (cred::chmod_denied(cr.euid, st.st_uid, proc::in_group(cr, st.st_gid, cr.egid), mode)) {
-      if (held >= 0) close(held);
+      close(held);
       return d::EPERM_;
     }
-    // Without a held reference the descriptor may be closed and its number given to another file
-    // since it was authorized: the change goes to the file the authorization saw, or to none.
-    if (by_fd && held < 0) {
-      struct stat again;
-      if (fstat(fd, &again) != 0 || again.st_dev != st.st_dev || again.st_ino != st.st_ino)
-        return d::EBADF_;
-    }
-    r = by_ref ? (S_ISLNK(st.st_mode) ? d::set_guest_mode(nullptr, ref, mode, false)
-                                      : d::set_guest_mode(proc_path, -1, mode, true))
-               : d::set_guest_mode(hp, -1, mode, follow);
+    r = S_ISLNK(st.st_mode) ? d::set_guest_mode(nullptr, held, mode, false)
+                            : d::set_guest_mode(proc_path, -1, mode, true);
   }
-  if (held >= 0) close(held);
+  close(held);
   return r;
+}
+
+int chmod_fd_or_path(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir = false) {
+  return chmod_through_reference(hp, fd, mode, follow, as_dir, true);
 }
 
 // fchmod_extended(fd, uid, gid, mode, xsecurity): the owner, the mode and the ACL of a
