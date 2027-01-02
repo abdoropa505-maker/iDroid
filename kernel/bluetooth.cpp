@@ -816,7 +816,7 @@ void* serve(void* opaque) {
   int power = connect_panel('P');
   if (power >= 0) close(power);
   int scan = -1, inquiry = -1, visibility = -1, accessory = -1;
-  Clock::time_point accessory_retry = never;
+  Clock::time_point accessory_retry{};  // the epoch: the first offer is not held back
   bool offered = false, waiting = false;
   ClassicPairing classic;
   Central central;
