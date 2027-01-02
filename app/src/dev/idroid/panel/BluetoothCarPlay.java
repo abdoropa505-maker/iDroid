@@ -552,7 +552,7 @@ final class BluetoothCarPlay extends BroadcastReceiver {
         // is secure. -1 rejects a lost link or invalid metadata, 0 means the
         // public API did not supply the size, never an invented value.
         //
-        // stateLock is the lock the reader takes for every chunk it forwards, so it
+        // stateLock is the lock the output worker takes for every chunk it forwards, so it
         // never spans a Bluetooth or ConnectivityManager call here: the fields are
         // snapshotted, the stack is asked about the snapshot, and the answer is used
         // only if the snapshot still holds. A moved snapshot is retried, and the third
