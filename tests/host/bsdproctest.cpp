@@ -248,6 +248,13 @@ darwin::stat64_ stat_of_file(const char*, struct stat st, int, bool) {
   return s;
 }
 bool is_open_receiver(int) { return false; }
+bool is_kernel_fd(int) { return false; }
+// The lock-free list that is_hidden_fd() asks, spelled out over the families this file stubs.
+bool is_kernel_fd_unlocked(int fd) {
+  return fd < 0 || fd == kLogFd || proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||
+         gpu::is_host_pidfd(fd) || is_open_receiver(fd) || kevent::is_internal_fd(fd) ||
+         net_is_internal_fd(fd) || wifi::is_internal_fd(fd);
+}
 bool net_is_internal_fd(int) { return false; }
 bool entitlement(const char* path, const char* key, char*, size_t) {
   return g_entitled && !strcmp(path, "/sbin/launchd") && !strcmp(key, "com.apple.private.delegate-signals");

@@ -346,6 +346,12 @@ Sys fsetattrlist_fd(int fd, uint64_t alist, uint64_t buf, size_t size, uint64_t 
 const char* bsd_name(int num);
 const char* mach_name(int num);
 bool is_internal_exec_fd(int fd);
+
+// Whether `fd` is one of the kernel's own descriptors and so not the guest's to use by number.
+bool is_kernel_fd(int fd);
+
+// The families of is_kernel_fd that answer without taking a lock.
+bool is_kernel_fd_unlocked(int fd);
 void reset_darwin_proc_prio();
 
 }  // namespace idroid::trap

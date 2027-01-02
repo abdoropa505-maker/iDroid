@@ -118,6 +118,8 @@ bool is_internal_exec_fd(int fd) {
          kevent::is_internal_fd(fd) || wifi::is_internal_fd(fd) || gpu::is_host_pidfd(fd) ||
          is_open_receiver(fd) || net_is_internal_fd(fd);
 }
+bool is_kernel_fd(int fd) { return is_internal_exec_fd(fd); }
+bool is_kernel_fd_unlocked(int fd) { return is_internal_exec_fd(fd); }
 void net_fd_closed(int) {}
 void net_fd_received(int) {}
 void necp_duplicated(int, int) {}
