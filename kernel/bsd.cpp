@@ -642,7 +642,17 @@ int mode_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cred
   uint16_t mode;
   ssize_t n = fd >= 0 ? fgetxattr(fd, d::kModeAttr, &mode, sizeof mode)
                       : getxattr(path, d::kModeAttr, &mode, sizeof mode);
-  if (n < 0 && (errno == ENODATA || errno == ENOTSUP)) return 0;
+  if (n < 0 && (errno == ENODATA || errno == ENOTSUP)) {
+    // No virtualized mode on this node, which is the ordinary case for a file created here:
+    // answer by the inode's own permission bits, as access_guest does, so a 0600 file that
+    // belongs to another guest is not readable through open().
+    struct stat st;
+    if ((fd >= 0 ? fstat(fd, &st) : stat(path, &st)) < 0) return errno;
+    if (!S_ISREG(st.st_mode)) return 0;
+    d::apply_guest_mode(st, path, fd, true, true, false);
+    const int shift = uid == st.st_uid ? 6 : proc::in_group(cr, st.st_gid, gid) ? 3 : 0;
+    return ((st.st_mode >> shift) & wanted) ? 0 : EACCES;
+  }
   // Linux denies user.* reads on genuinely write-only inodes. A
   // virtualized mode always has BOTH owner bits on the host.
   bool unreadable = n < 0 && errno == EACCES;
@@ -736,7 +746,7 @@ int checked_write_open(const char* name, int flags, mode_t mode, bool& created) 
   // resolve_impl maps these fixed system devices directly to the host.
   // They carry no guest mode and need only the returned slot, even for
   // a SETEXEC redirection with one descriptor left. Never match /dev/fd.
-  if (!cr.euid || !needs_write(flags) || (flags & O_PATH) ||
+  if (!cr.euid || (flags & O_PATH) ||
       !strcmp(name, "/dev/null") || !strcmp(name, "/dev/zero") ||
       !strcmp(name, "/dev/random") || !strcmp(name, "/dev/urandom") ||
       !strcmp(name, "/dev/tty") || !strcmp(name, "/dev/full") ||
@@ -754,20 +764,7 @@ int checked_write_open(const char* name, int flags, mode_t mode, bool& created) 
       may_block_fifo = stat(name, &st) == 0 && S_ISFIFO(st.st_mode);
     }
     threads::BlockingGuard bg(may_block_fifo);
-    int fd = open_telling(name, flags, mode, created);
-    // A read is answered by the guest's mode too. The record can be narrower than the host
-    // owner bits every guest process shares (set_guest_mode), and access(2) already answers by
-    // it, so open must not be the way around it. The descriptor is the inode that was opened,
-    // and a process the sandbox already exempts keeps its reads.
-    if (fd >= 0 && !needs_write(flags) && !(flags & O_PATH) &&
-        !proc::sandbox_bypass_of_pid(proc::self_pid())) {
-      if (int e = mode_denied(name, fd, cr.euid, cr.egid, cr, 4)) {
-        close(fd);
-        errno = e;
-        return -1;
-      }
-    }
-    return fd;
+    return open_telling(name, flags, mode, created);
   }
   int pinned;
   int reopen = flags & ~(O_CREAT | O_EXCL | O_NOFOLLOW);
@@ -799,7 +796,11 @@ int checked_write_open(const char* name, int flags, mode_t mode, bool& created) 
         char link[64];
         path::format_proc_self_fd(link, sizeof link, path);
         shm::Hold mode_guard(*g_open_mode_lock);
-        int error = write_denied(link, -1, cr.euid, cr.egid, cr);
+        // A read is answered by the guest's mode too: the record can be narrower than the host
+        // owner bits every guest process shares (set_guest_mode), and access(2) already answers
+        // by it. The check runs on the pinned O_PATH descriptor, so a refusal closes no data
+        // descriptor and releases no POSIX record lock.
+        int error = mode_denied(link, -1, cr.euid, cr.egid, cr, needs_write(flags) ? 2 : 4);
         int fd = -1;
         if (!error) {
           // Return the lowest free slot, including a closed stdout.
@@ -892,9 +893,10 @@ int acquire_open(void* arg) {
   bool creating;
   int fd = open_known(r.path, flags, r.mode, creating);
   if (fd < 0) return errno;
-  if (!creating && needs_write(r.flags) && r.uid) {
+  if (!creating && r.uid && !(r.flags & O_PATH)) {
     shm::Hold mode_guard(*g_open_mode_lock);
-    if (int e = write_denied(nullptr, fd, r.uid, r.gid, *r.cred)) return e;
+    if (int e = mode_denied(nullptr, fd, r.uid, r.gid, *r.cred, needs_write(r.flags) ? 2 : 4))
+      return e;
   }
   if (r.flags & O_TRUNC) {
     struct stat st;
@@ -902,9 +904,10 @@ int acquire_open(void* arg) {
     if (S_ISDIR(st.st_mode)) return EISDIR;
   }
   if (flock(fd, r.op | ((r.flags & O_NONBLOCK) ? LOCK_NB : 0))) return errno;
-  if (!creating && needs_write(r.flags) && r.uid) {
+  if (!creating && r.uid && !(r.flags & O_PATH)) {
     shm::Hold mode_guard(*g_open_mode_lock);
-    if (int e = write_denied(nullptr, fd, r.uid, r.gid, *r.cred)) return e;
+    if (int e = mode_denied(nullptr, fd, r.uid, r.gid, *r.cred, needs_write(r.flags) ? 2 : 4))
+      return e;
   }
   // O_RDONLY alone does not check write access. Do that here, after
   // the lock wait and before sending anything to the caller. A failed
