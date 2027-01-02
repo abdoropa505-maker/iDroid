@@ -3778,12 +3778,23 @@ void forget_exec_fd(int fd, uint64_t gen) {
   }
 }
 
-bool is_internal_exec_fd(int fd) {
+bool is_kernel_fd_unlocked(int fd) {
+  if (fd < 0) return true;
   return fd == kLogFd || proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||
-         kevent::is_internal_fd(fd) || wifi::is_internal_fd(fd) || gpu::is_internal_fd(fd) ||
-         torch::is_internal_fd(fd) || hostlink::is_internal_fd(fd) ||
-         is_open_receiver(fd) || net_is_internal_fd(fd);
+         gpu::is_host_pidfd(fd) || is_open_receiver(fd) || kevent::is_internal_fd(fd) ||
+         net_is_internal_fd(fd) || wifi::is_internal_fd(fd);
 }
+bool is_kernel_fd(int fd) {
+  if (fd < 0) return true;
+  if (fd == kLogFd || proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||
+      kevent::is_internal_fd(fd) || net_is_internal_fd(fd) || wifi::is_internal_fd(fd))
+    return true;
+  if (fd < fileport::kPrivate) return false;
+  return is_open_receiver(fd) || gpu::is_host_pidfd(fd) || gpu::is_internal_fd(fd) ||
+         torch::is_internal_fd(fd) || hostlink::is_internal_fd(fd);
+}
+bool is_internal_exec_fd(int fd) { return is_kernel_fd(fd); }
+
 
 void reconcile_exec_fd(int fd) {
   if (fd < 0) return;
@@ -4658,9 +4669,7 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
 }
 
 Sys bsd(Ctx& c, int n, const uint64_t* a) {
-  if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
-      (is_open_receiver(a[0]) || gpu::is_host_pidfd(static_cast<int>(a[0]))))
-    return Sys::fail(d::EBADF_);
+  if (takes_fd(n) && is_kernel_fd(static_cast<int>(a[0]))) return Sys::fail(d::EBADF_);
   switch (n) {
     case B_exit: do_exit(static_cast<int>(a[0]));
     case B_read: case B_read_nocancel: {

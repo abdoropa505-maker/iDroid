@@ -44,6 +44,8 @@ class ExecCloexecTest(unittest.TestCase):
             function(bsd, "int replace_matching_slot("),
             function(bsd, "void record_exec_cloexec("),
             function(bsd, "void forget_exec_fd("),
+            function(bsd, "bool is_kernel_fd_unlocked("),
+            function(bsd, "bool is_kernel_fd("),
             function(bsd, "bool is_internal_exec_fd("),
             function(bsd, "void reconcile_exec_fd("),
             function(bsd, "void reconcile_exec_fds_fallback("),
@@ -107,6 +109,7 @@ void logf(const char*, ...) {}
 static int g_mock_internal_fd = -1;
 namespace fileport {
 inline constexpr rlim_t kOpenFiles = 32768;
+inline constexpr int kPrivate = 2000;  // where the shared queues and a client entry sit
 bool is_internal_fd(int fd) { return fd >= 0 && fd == g_mock_internal_fd; }
 }
 namespace proc { bool is_image_fd(int) { return false; } }
