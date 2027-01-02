@@ -6,7 +6,9 @@
 #include <sys/random.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -99,6 +101,51 @@ bool current_self_container(char* out, size_t cap) {
 // Whether System Integrity Protection's paths are closed to this process.
 bool sip_guards_self() { return d::g_macos_ssv && !g_rootless_install.may_write; }
 
+// What a profile would have refused. The profile itself is not evaluated (sandbox.h,
+// profile_allow_path holds the list); this records the paths the list does not name, so a real one
+// can be written from what is actually reached rather than from a guess. It never denies anything,
+// it writes one line per distinct path, and it stops at a fixed count: nothing here changes an
+// answer, and it costs a branch when it is not switched on.
+constexpr int kProfileSeenCap = 128;  // distinct paths remembered
+constexpr int kProfileLineCap = 128;  // lines ever written
+
+std::atomic<int> g_profile_paths{0};
+std::atomic<int> g_profile_lines{0};
+uint64_t g_profile_seen[kProfileSeenCap];
+
+bool profile_log_on() {
+  static const bool on = getenv("IDROID_SANDBOX_PROFILE_LOG") != nullptr;
+  return on;
+}
+
+void note_profile_would_deny(const char* guest_path) {
+  if (!guest_path || guest_path[0] != '/') return;
+  if (!profile_log_on()) return;
+  if (g_profile_lines.load(std::memory_order_relaxed) >= kProfileLineCap) return;
+  char norm[kMaxSubjectLen];
+  if (!normalize_guest_path(guest_path, norm, sizeof norm)) return;
+  char self[kMaxPathLen];
+  if (!current_self_container(self, sizeof self)) return;
+  char container_root[kMaxPathLen];
+  const char* own =
+      extract_app_container_root(self, container_root, sizeof container_root) ? container_root : nullptr;
+  if (profile_allow_path(norm, own, g_self_bundle)) return;
+  uint64_t h = 1469598103934665603ull;  // FNV-1a, only to tell paths apart
+  for (const char* p = norm; *p; ++p) {
+    h ^= static_cast<uint8_t>(*p);
+    h *= 1099511628211ull;
+  }
+  const int seen = g_profile_paths.load(std::memory_order_relaxed);
+  for (int i = 0; i < seen && i < kProfileSeenCap; ++i) {
+    if (g_profile_seen[i] == h) return;
+  }
+  const int slot = g_profile_paths.fetch_add(1, std::memory_order_acq_rel);
+  if (slot >= kProfileSeenCap) return;
+  g_profile_seen[slot] = h;
+  g_profile_lines.fetch_add(1, std::memory_order_relaxed);
+  logf("sandbox: profile would deny %s", norm);
+}
+
 bool evaluate_guest_path_denied(const char* guest_path, bool need_write,
                                 bool test_existence = false) {
   if (should_deny_macos_sip_write(sip_guards_self(), guest_path, need_write)) return true;
@@ -107,6 +154,8 @@ bool evaluate_guest_path_denied(const char* guest_path, bool need_write,
   if (euid == 0 || g_bypass_entitlement) return false;
   if (!is_potentially_protected_path(guest_path, test_existence)) return false;
   if (!proc::has_container()) return false;
+
+  note_profile_would_deny(guest_path);  // recorded only; the answer below is unchanged
 
   char self_container[kMaxPathLen];
   if (!current_self_container(self_container, sizeof self_container)) return false;

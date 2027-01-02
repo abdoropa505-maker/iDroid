@@ -392,6 +392,29 @@ inline bool is_protected_keychain_path(const char* canonical_guest_path) {
 // An iOS app sandbox does not expose /Applications (installed app bundles) to a containerized
 // app. Only raw "file-test-existence" probes use this restriction; other file operations keep
 // their existing result-word policy semantics.
+// The paths a containerized app is meant to reach, for the profile this does not evaluate yet: its
+// own container and bundle, the system's read-only trees, and the temporary and device directories
+// every process uses. Anything else is what a real profile would have to name, and what the record
+// this feeds counts.
+inline bool profile_allow_path(const char* canonical_guest_path, const char* self_container_root,
+                               const char* self_bundle_root) {
+  if (!canonical_guest_path || canonical_guest_path[0] != '/') return false;
+  static constexpr const char* kAllowed[] = {
+      "/System", "/usr/lib", "/usr/share", "/usr/include", "/bin", "/sbin",
+      "/Library", "/Developer", "/dev", "/tmp", "/private/tmp", "/private/var/tmp",
+      "/private/preboot",
+  };
+  for (const char* allowed : kAllowed) {
+    if (path_within(canonical_guest_path, allowed)) return true;
+  }
+  if (self_container_root && self_container_root[0] &&
+      path_within(canonical_guest_path, self_container_root))
+    return true;
+  if (self_bundle_root && self_bundle_root[0] && path_within(canonical_guest_path, self_bundle_root))
+    return true;
+  return false;
+}
+
 inline bool is_app_sandbox_probe_path(const char* canonical_guest_path) {
   return canonical_guest_path && strncmp(canonical_guest_path, "/Applications", 13) == 0 &&
          (canonical_guest_path[13] == '\0' || canonical_guest_path[13] == '/');

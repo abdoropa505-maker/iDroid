@@ -543,6 +543,32 @@ static void test_approval_policy_query() {
         !sb::is_approval_policy_query(0x10000001ull, 0x1000, 0x2000, 4097));
 }
 
+static void test_profile_allow_list() {
+  const char* own = "/private/var/mobile/Containers/Data/Application/UUID-A";
+  const char* bundle = "/private/var/containers/Bundle/Application/UUID-A";
+  auto allows = [&](const char* p) { return sb::profile_allow_path(p, own, bundle); };
+
+  // What an app is meant to reach.
+  check("profile allows own container", allows("/private/var/mobile/Containers/Data/Application/UUID-A/Library/a"));
+  check("profile allows own bundle", allows("/private/var/containers/Bundle/Application/UUID-A/App.app/App"));
+  check("profile allows /System", allows("/System/Library/Frameworks/Foundation.framework/Foundation"));
+  check("profile allows /usr/lib", allows("/usr/lib/libobjc.A.dylib"));
+  check("profile allows /bin", allows("/bin/sh"));
+  check("profile allows /private/var/tmp", allows("/private/var/tmp/x"));
+  check("profile allows /dev", allows("/dev/null"));
+
+  // What a profile would have to name, and what the record counts.
+  check("profile does not allow the message store", !allows("/private/var/mobile/Library/SMS/sms.db"));
+  check("profile does not allow another app's container",
+        !allows("/private/var/mobile/Containers/Data/Application/UUID-B/Documents/x"));
+  check("profile does not allow the shared caches", !allows("/private/var/mobile/Library/Caches/x"));
+  check("profile does not allow the keychain", !allows("/private/var/Keychains/keychain-2.db"));
+  check("profile does not allow a relative path", !sb::profile_allow_path("System/x", own, bundle));
+  check("profile does not allow null", !sb::profile_allow_path(nullptr, own, bundle));
+  check("profile without a container still allows the system",
+        sb::profile_allow_path("/System/Library/x", nullptr, nullptr));
+}
+
 int main() {
   auto cls = [](const char* c) { return sb::sandbox_profile_class(c, strlen(c)); };
   check("Shortcuts profile vault class", cls("shortcuts_sandbox_profile"));
@@ -555,6 +581,7 @@ int main() {
   test_tokens();
   test_paths_and_containers();
   test_extension_table_and_policy();
+  test_profile_allow_list();
   test_container_manager_auth();
   test_macos_sip_protected_paths();
   test_approval_policy_query();
