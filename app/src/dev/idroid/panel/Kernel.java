@@ -812,16 +812,18 @@ final class Kernel {
         }
         File home = d.home(c), trash = trash(c);
         // The backfill writes inside root/private/preboot/Cryptexes; moving the root aside while
-        // it still writes would leave it half-moved. If it did not stop, this device's root stays
-        // where it is rather than being renamed under a writer.
-        boolean backfillStopped = GuestFiles.cancelAppCryptexBackfill(new File(home, "root"));
-        if (!backfillStopped) Log.w(TAG, "the App cryptex backfill is still writing: leaving this device's root in place");
+        // it still writes would leave it half-moved. If it did not stop, nothing moves and the
+        // deletion reports failure: the system is still there, and reporting it deleted would
+        // leave the user's apps and data on a device said to be empty.
+        if (!GuestFiles.cancelAppCryptexBackfill(new File(home, "root"))) {
+            Log.w(TAG, "the App cryptex backfill is still writing: leaving this device's system in place");
+            return false;
+        }
         trash.mkdirs();
         boolean moved = true;
         for (String name : new String[] {"root", "root.new", "firmware", "pending-shares", SendActivity.PARTS,
                 "mac-apps.new"}) {
             if (d != Device.MAC && name.equals("mac-apps.new")) continue;
-            if (!backfillStopped && name.equals("root")) continue;
             File f = new File(home, name);
             if (!f.exists()) continue;
             File to = new File(trash, d.key() + "-" + name + "-" + System.nanoTime());
