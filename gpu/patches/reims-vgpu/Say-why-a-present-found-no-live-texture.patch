@@ -15,24 +15,28 @@ shows at that moment.
 Upstream-Status: Pending
 Signed-off-by: Abdelrahman Rabaa <365200000+abdoropa505-maker@users.noreply.github.com>
 ---
- crates/reims-vgpu/src/graphics.rs | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ crates/reims-vgpu/src/graphics.rs | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
-index d444ac6274b09c2652c90afaf43954f89c6f5c13..3652cfee7b03549419d64927e175c088a0960f83 100644
+index d444ac6274b09c2652c90afaf43954f89c6f5c13..509dedc230ea0935c9da37840753992f63e3961b 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -7639,6 +7639,16 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -7639,6 +7639,20 @@ impl<P: ApiPlatform> GraphicsControl<P> {
                  }
              }
              None => {
-+                // Said with the surface the display shows and the textures the decoder has
-+                // registered over the presented one: the current count of plane-zero texture IDs
-+                // for it, which is 0 once the last is destroyed as well as when none was made. A
-+                // refusal the user sees is one of the surface the display shows.
++                // Said with the time, the surface the display shows and the textures the decoder
++                // has registered over the presented one: the current count of plane-zero texture
++                // IDs for it, which is 0 once the last is destroyed as well as when none was
++                // made. A refusal the user sees is one of the surface the display shows.
 +                eprintln!(
-+                    "reims-vgpu: present of IOSurface {iosurface_id} on display {display}: no live \
-+                     texture, {} registered over it, display shows IOSurface {}",
++                    "reims-vgpu: present of IOSurface {iosurface_id} on display {display} at {} ms: \
++                     no live texture, {} registered over it, display shows IOSurface {}",
++                    std::time::SystemTime::now()
++                        .duration_since(std::time::UNIX_EPOCH)
++                        .map(|since| since.as_millis())
++                        .unwrap_or(0),
 +                    decoder.surface_textures(iosurface_id).len(),
 +                    presented.surface_id.load(std::sync::atomic::Ordering::Relaxed)
 +                );
