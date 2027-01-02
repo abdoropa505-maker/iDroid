@@ -220,7 +220,8 @@ final class BluetoothLink {
 
     // Return true only if a worker took ownership of the socket. Keep the
     // listener free for power notices and the other transport during a scan.
-    private boolean handle(LocalSocket peer) throws ErrnoException, IOException {
+    // Package-private so a host test can drive one request without the accept loop.
+    boolean handle(LocalSocket peer) throws ErrnoException, IOException {
         FileDescriptor fd = peer.getFileDescriptor();
         long now = SystemClock.elapsedRealtime();
         BluetoothDiscovery.Request request = discovery.request(now);
